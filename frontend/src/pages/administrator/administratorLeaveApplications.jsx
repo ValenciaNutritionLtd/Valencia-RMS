@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CalendarDays, RefreshCw, Send, X } from "lucide-react";
 
 import LeaveInstructionsModal from "../../components/employee/LeaveInstructionsModal";
+import { leaveScheduleMessage } from "../../utils/leaveSchedule";
 import api from "../../api/axios";
 
 const EMPTY_FORM = {
@@ -295,6 +296,7 @@ const HistoryTable = ({ loading, applications }) => {
 const AdministratorLeaveApplications = () => {
   const [balances, setBalances] = useState(DEFAULT_BALANCES);
   const [applications, setApplications] = useState([]);
+  const [leaveScheduleRows, setLeaveScheduleRows] = useState(null);
   const [holidays, setHolidays] = useState([]);
 
   const [departmentLeaves, setDepartmentLeaves] = useState([]);
@@ -393,6 +395,15 @@ return workingDays;
     form.duration_type,
   ]);
 
+  const leaveRuleMessage = !selectedLeaveType || !form.start_date || calculateDays <= 0 ? "" :
+    leaveScheduleMessage({
+      leave_type: selectedLeaveType,
+      start_date: form.start_date,
+      end_date: form.duration_type === "half_day" || selectedLeaveType === "festival"
+        ? form.start_date : form.end_date,
+      total_days: calculateDays,
+    }, leaveScheduleRows ?? applications);
+
   const filteredApplications = useMemo(() => {
     if (historyFilter === "all") {
       return applications;
@@ -480,6 +491,7 @@ return workingDays;
         }));
       }
 
+      setLeaveScheduleRows(Array.isArray(response.data?.leave_schedule) ? response.data.leave_schedule : null);
       setApplications(
         Array.isArray(response.data?.applications)
           ? response.data.applications
@@ -673,6 +685,11 @@ if (isUnpaid && !form.subject.trim()) {
 
     if (calculateDays <= 0) {
       setError((form.start_date && new Date(`${form.start_date}T00:00:00`).getDay() === 0) ? "Sunday is a weekly off. Please select a working day." : "Unable to calculate leave days. Please check the selected dates.");
+      return;
+    }
+
+    if (leaveRuleMessage) {
+      setError(leaveRuleMessage);
       return;
     }
 
@@ -1145,7 +1162,7 @@ if (isUnpaid && !form.subject.trim()) {
   </p>
 )}
 
-            {error && <div style={styles.modalError}>{error}</div>}
+            {(error || leaveRuleMessage) && <div style={styles.modalError}>{error || leaveRuleMessage}</div>}
 
             {selectedLeaveType === "festival" ? (
               <>
@@ -1417,12 +1434,12 @@ if (isUnpaid && !form.subject.trim()) {
               <button
                 type="button"
                 style={
-                  submitting
+                  submitting || leaveRuleMessage
                     ? styles.disabledSubmitBtn
                     : styles.submitBtn
                 }
                 onClick={handleApply}
-                disabled={submitting}
+                disabled={submitting || Boolean(leaveRuleMessage)}
               >
                 <Send size={18} />
                 {submitting ? "Submitting..." : "Submit Leave"}

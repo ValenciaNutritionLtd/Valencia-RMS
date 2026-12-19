@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const db = require("../config/db");
 const privilegedLedger = require("../utils/privilegedledger");
+const leaveSchedule = require("../utils/leaveschedule");
 const { sendMail } = require("../utils/emailservice");
 
 const {
@@ -685,10 +686,12 @@ revert_reviewer.email
           ]
         );
 
+      const leave_schedule = await leaveSchedule.loadLeaveSchedule(db, employeeId);
       return res.json({
         success: true,
 
         year,
+        leave_schedule,
 
         configuration: {
           policy_start_date:
@@ -1250,6 +1253,20 @@ if (leaveType === "mandatory" && durationType === "half_day") {
           });
       }
 
+      // Notice and cooldown use actual dates, not leave-day counting or application history filters.
+      if (!leaveSchedule.validDay(startDate) || !leaveSchedule.validDay(endDate)) {
+        return res.status(400).json({ success: false, message: "Please select valid calendar dates." });
+      }
+      const scheduleCandidate = {
+        leave_type: leaveType, start_date: startDate, end_date: endDate,
+        total_days: totalDays,
+      };
+      const historicalHrRecord = hrManagedApplication && endDate < today;
+      if (!historicalHrRecord) {
+        const notice = leaveSchedule.noticeMessage(scheduleCandidate, today);
+        if (notice) return res.status(400).json({ success: false, message: notice });
+      }
+
       const leaveYear =
         Number(
           startDate.slice(
@@ -1358,88 +1375,12 @@ if (isUnpaidSick) {
         }
       }
 
-      /*
-======================================================
-PRIVILEGED LEAVE DATE RULES
-
-Half Day → Today onwards
-1-2 Full Days → Minimum 1 day in advance
-3+ Full Days → Minimum 15 days in advance
-======================================================
-*/
-
-if (
-  leaveType === "mandatory" &&
-  !hrManagedApplication
-) {
-  const today =
-    getIndiaToday();
-
-  const [
-    year,
-    month,
-    day,
-  ] = today
-    .split("-")
-    .map(Number);
-
-  const getFutureDate = (
-    numberOfDays
-  ) => {
-    const date =
-      new Date(
-        Date.UTC(
-          year,
-          month - 1,
-          day
-        )
-      );
-
-    date.setUTCDate(
-      date.getUTCDate() +
-        numberOfDays
-    );
-
-    return date
-      .toISOString()
-      .slice(0, 10);
-  };
-
-  let minimumPrivilegedDate;
-
-  if (
-    durationType === "half_day"
-  ) {
-    minimumPrivilegedDate =
-      today;
-  } else if (
-    totalDays >= 3
-  ) {
-    minimumPrivilegedDate =
-      getFutureDate(15);
-  } else {
-    minimumPrivilegedDate =
-      getFutureDate(1);
-  }
-
-  if (
-    startDate <
-    minimumPrivilegedDate
-  ) {
-    return res
-      .status(400)
-      .json({
-        success: false,
-
-        message:
-          durationType === "half_day"
-            ? "Half-day Privileged Leave can be applied from today onwards."
-            : totalDays >= 3
-            ? "Privileged Leave for 3 or more consecutive days must be applied at least 15 days in advance."
-            : "Full-day Privileged Leave must be applied for at least 1 day in advance.",
-      });
-  }
-}
+      // Preserve the existing one-day advance rule for full-day Privileged Leave.
+      if (leaveType === "mandatory" && !hrManagedApplication &&
+          startDate < leaveSchedule.addCalendarDays(today, 1)) {
+        return res.status(400).json({ success: false,
+          message: "Full-day Privileged Leave must be applied for at least 1 day in advance." });
+      }
 
       /*
       ------------------------------
@@ -1593,46 +1534,48 @@ if (
       */
 
       let result;
-      if (leaveType === 'mandatory') {
-        const plConnection = await db.getConnection();
-        let plLock;
+      const insertSql = `
+        INSERT INTO leave_applications (${insertColumns.join(", ")})
+        VALUES (${placeholders})
+      `;
+      if (leaveSchedule.isClPl(scheduleCandidate.leave_type)) {
+        const connection = await db.getConnection();
+        let employeeLock;
         try {
-          plLock = await privilegedLedger.lock(plConnection,employeeId);
-          const check = await privilegedLedger.load(plConnection,employeeId,null,require("../utils/leavepolicy").getIndiaToday(),leaveYear,{start_date:startDate,end_date:endDate,total_days:totalDays});
-          if (!check.allowed) { return res.status(400).json({success:false,message:"Insufficient earned Privileged Leave after accounting for existing reservations and carry-forward. Contact HR if existing commitments exceed entitlement."}); }
-          [result] = await plConnection.query(
-          `
-          INSERT INTO leave_applications (
-            ${insertColumns.join(
-              ", "
-            )}
-          )
-
-          VALUES (
-            ${placeholders}
-          )
-          `,
-          insertValues
-        );
+          employeeLock = await privilegedLedger.lock(connection, employeeId);
+          // Re-read reservations while holding the lock; do not trust an earlier UI snapshot.
+          if (!historicalHrRecord) {
+            const reservations = await leaveSchedule.loadLeaveSchedule(connection, employeeId);
+            const conflict = leaveSchedule.scheduleMessage(scheduleCandidate, reservations, getIndiaToday());
+            if (conflict) return res.status(400).json({ success: false, message: conflict });
+          }
+          if (leaveType === "mandatory") {
+            const check = await privilegedLedger.load(connection, employeeId, null, getIndiaToday(), leaveYear,
+              { start_date: startDate, end_date: endDate, total_days: totalDays });
+            if (!check.allowed) return res.status(400).json({ success: false,
+              message: "Insufficient earned Privileged Leave after accounting for existing reservations and carry-forward. Contact HR if existing commitments exceed entitlement." });
+          }
+          // Keep the existing overlap policy, but re-check after acquiring the same lock.
+          const [lockedOverlap] = await connection.query(`
+            SELECT leave_id FROM leave_applications
+            WHERE employee_id = ?
+              ${hrManagedApplication ? "AND LOWER(TRIM(status)) IN ('pending', 'approved')" : ""}
+              AND COALESCE(revert_status, 'none') <> 'approved'
+              AND NOT (end_date < ? OR start_date > ?) LIMIT 1
+          `, [employeeId, startDate, endDate]);
+          if (lockedOverlap.length) return res.status(400).json({ success: false,
+            message: "You already have a pending or approved leave application for these dates." });
+          [result] = await connection.query(insertSql, insertValues);
         } finally {
-          if (plLock) { try { await privilegedLedger.unlock(plConnection,plLock); } catch(error) { console.error('PL lock release:',error.message); } }
-          plConnection.release();
+          if (employeeLock) {
+            try { await privilegedLedger.unlock(connection, employeeLock); }
+            catch (error) { console.error("Leave schedule lock release:", error.message); }
+          }
+          connection.release();
         }
-      } else { [result] =
-        await db.query(
-          `
-          INSERT INTO leave_applications (
-            ${insertColumns.join(
-              ", "
-            )}
-          )
-
-          VALUES (
-            ${placeholders}
-          )
-          `,
-          insertValues
-        ); }
+      } else {
+        [result] = await db.query(insertSql, insertValues);
+      }
 
       /*
       ------------------------------

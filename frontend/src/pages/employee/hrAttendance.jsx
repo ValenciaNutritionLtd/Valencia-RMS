@@ -18,7 +18,8 @@ import {
 } from "lucide-react";
 
 import api from "../../api/axios";
-import { coveredVisits, coverageStatus, coverageLabel } from "./fieldVisitCoverage.mjs";
+import { coveredVisits, coverageStatus } from "./fieldVisitCoverage.mjs";
+import { matchesRequestDates, summarizeFieldRows, summarizeLeaveRows } from "./hrRequestFilters.mjs";
 import PhoneSelect from "../../components/PhoneSelect";
 import HrRulesPanel from "./HrRulesPanel";
 import "../../layouts/hrAttendance.css";
@@ -218,14 +219,6 @@ const [
 ] = useState(null);
 
   const [leaveApplications, setLeaveApplications] = useState([]);
-  const [leaveSummary, setLeaveSummary] = useState({
-    total: 0,
-    pending: 0,
-    escalated: 0,
-    approved: 0,
-    rejected: 0,
-  });
-
   const [fieldVisits, setFieldVisits] = useState([]);
   const [visitDocuments, setVisitDocuments] = useState(null);
   const [visitDocumentsLoading, setVisitDocumentsLoading] = useState(false);
@@ -247,15 +240,6 @@ const [
       setTimeout(()=>URL.revokeObjectURL(url),1200);
     } catch(e){ notify(e.response?.data?.message||'Download failed','error'); }
   };
-  const [fieldSummary, setFieldSummary] = useState({
-    total: 0,
-    pending: 0,
-    approved: 0,
-    rejected: 0,
-    employees: 0,
-    locations: 0,
-  });
-
   const [search, setSearch] = useState("");
   const [department, setDepartment] = useState("all");
   const [status, setStatus] = useState("all");
@@ -264,6 +248,17 @@ const [
   const [leaveType, setLeaveType] = useState("all");
 
   const [fieldStatus, setFieldStatus] = useState("all");
+  // Request tabs default to all dates, independently of the attendance register.
+  const [leaveDates, setLeaveDates] = useState({ mode: "all", from: "", to: "" });
+  const [fieldDates, setFieldDates] = useState({ mode: "all", from: "", to: "" });
+  const requestDates = activeTab === "leave" ? leaveDates : fieldDates;
+  const setRequestDates = activeTab === "leave" ? setLeaveDates : setFieldDates;
+  const isRequestTab = activeTab === "leave" || activeTab === "field";
+  const requestVersion = useRef(0);
+  const requestRefreshPending = useRef(false);
+  const handledLeaveDeepLink = useRef(false);
+  const [requestUpdatedAt, setRequestUpdatedAt] = useState(null);
+  const [requestRefreshError, setRequestRefreshError] = useState("");
 
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState({
@@ -330,6 +325,51 @@ const [
      FETCH
   ========================================================= */
 
+  const applyRequestLists = (data) => {
+    setLeaveApplications(Array.isArray(data.leave_applications) ? data.leave_applications : []);
+    setFieldVisits(Array.isArray(data.field_visits) ? data.field_visits : []);
+    setRequestUpdatedAt(new Date());
+    setRequestRefreshError("");
+  };
+
+  // A lightweight read-only request refresh avoids rebuilding biometric attendance
+  // and does not reset filters, pagination or an in-progress review remark.
+  const fetchRequestLists = async (signal) => {
+    if (requestRefreshPending.current) return;
+    requestRefreshPending.current = true;
+    const version = ++requestVersion.current;
+    try {
+      const response = await api.get("/hr-attendance/requests", { signal });
+      if (!signal?.aborted && version === requestVersion.current) applyRequestLists(response.data || {});
+    } catch (err) {
+      if (!signal?.aborted && version === requestVersion.current) {
+        setRequestRefreshError("Unable to refresh the latest requests. Showing the last loaded records.");
+      }
+    } finally {
+      requestRefreshPending.current = false;
+    }
+  };
+
+  useEffect(() => {
+    if (summaryOnly || !isRequestTab) return;
+    const controller = new AbortController();
+    const refresh = () => {
+      if (document.visibilityState === "visible") fetchRequestLists(controller.signal);
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 15000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+    // Refresh only while a request tab is open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [summaryOnly, isRequestTab]);
+
   const fetchAttendance = async ({
     nextPage = 1,
     startDate = fromDate,
@@ -338,6 +378,7 @@ const [
     departmentValue = department,
     statusValue = status,
   } = {}) => {
+    const version = ++requestVersion.current;
     try {
       setLoading(true);
       setError("");
@@ -361,70 +402,7 @@ const [
       setUsers(Array.isArray(data.users) ? data.users : []);
       setSummary(data.summary || {});
 
-      setLeaveApplications(
-        Array.isArray(data.leave_applications) ? data.leave_applications : []
-      );
-
-      setLeaveSummary(
-        data.leave_application_summary || {
-          total: 0,
-          pending: 0,
-          escalated: 0,
-          approved: 0,
-          rejected: 0,
-        }
-      );
-
-      /*
-        Backend will later return all field_visits.
-        Until then approved attendance-linked visits still display.
-      */
-      const fallbackVisits = attendanceRows
-        .filter((row) => row.field_visit_id)
-        .map((row) => ({
-          visit_id: row.field_visit_id,
-          employee_id: row.user_id,
-          employee_name: row.full_name,
-          employee_code: row.employee_code,
-          department_name: row.department_name,
-          role_name: row.role_name || "Employee",
-          visit_type: row.field_visit_type,
-          visit_date: row.attendance_date,
-          duration_type: row.field_visit_duration,
-          half_day_session: row.field_visit_half_day_session,
-          start_time: row.field_visit_start_time,
-          end_time: row.field_visit_end_time,
-          location: row.field_visit_location,
-          status: "approved",
-          reviewed_by_name: row.approved_by_name,
-          comment: row.field_visit_reason,
-          review_remark: row.field_visit_review_remark,
-        }));
-
-      const visits = Array.isArray(data.field_visits)
-        ? data.field_visits
-        : fallbackVisits;
-
-      setFieldVisits(visits);
-
-      if (data.field_visit_summary) {
-        setFieldSummary(data.field_visit_summary);
-      } else {
-        const statuses = visits.map((item) => normalize(item.status));
-
-        setFieldSummary({
-          total: visits.length,
-          pending: statuses.filter((item) => item === "pending").length,
-          approved: statuses.filter((item) => item === "approved").length,
-          rejected: statuses.filter((item) => item === "rejected").length,
-          employees: new Set(
-            visits.map((item) => item.employee_id).filter(Boolean)
-          ).size,
-          locations: new Set(
-            visits.map((item) => item.location).filter(Boolean)
-          ).size,
-        });
-      }
+      if (version === requestVersion.current) applyRequestLists(data);
 
       const nextPagination = data.pagination || {
         page: nextPage,
@@ -542,7 +520,7 @@ const [
   }, []);
 
   useEffect(() => {
-    if (!leaveApplications.length) return;
+    if (handledLeaveDeepLink.current || !leaveApplications.length) return;
 
     const params = new URLSearchParams(window.location.search);
     const leaveId = Number(params.get("openLeave") || 0);
@@ -555,9 +533,16 @@ const [
 
     if (!leave) return;
 
+    handledLeaveDeepLink.current = true;
     setActiveTab("leave");
     setSelectedLeave(leave);
     setReviewRemark(leave.review_remark || "");
+  }, [leaveApplications]);
+
+  useEffect(() => {
+    setSelectedLeave(previous => previous
+      ? (leaveApplications.find(item => String(item.leave_id) === String(previous.leave_id)) || previous)
+      : null);
   }, [leaveApplications]);
 
   /* =========================================================
@@ -676,48 +661,13 @@ const loadMonth = (anchor = selectedDate) => {
     return [...new Set([...HR_DEPARTMENTS, ...fromUsers])].sort();
   }, [users]);
 
-const filteredLeaves = useMemo(() => {
+const matchingLeaves = useMemo(() => {
   const term =
     search.trim().toLowerCase();
 
   return leaveApplications.filter(
     (leave) => {
-      /* =========================================
-         DATE RANGE
-
-         Show leave when any part of the leave
-         overlaps the currently selected range.
-
-         Example:
-         Leave: 02 Oct - 05 Oct
-         Selected: 03 Oct
-         -> SHOW
-      ========================================= */
-
-      const leaveStart = String(
-        leave.start_date || ""
-      ).slice(0, 10);
-
-      const leaveEnd = String(
-        leave.end_date ||
-        leave.start_date ||
-        ""
-      ).slice(0, 10);
-
-      if (
-        !leaveStart ||
-        !leaveEnd
-      ) {
-        return false;
-      }
-
-      const overlapsSelectedRange =
-        leaveStart <= toDate &&
-        leaveEnd >= fromDate;
-
-      if (!overlapsSelectedRange) {
-        return false;
-      }
+      if (!matchesRequestDates(leave.start_date, leave.end_date, leaveDates, today)) return false;
 
       /* =========================================
          SEARCH
@@ -730,6 +680,9 @@ const filteredLeaves = useMemo(() => {
         leave.department_name,
         leave.designation,
         leave.leave_type,
+        leave.start_date,
+        leave.end_date,
+        leave.applied_at,
         leave.display_status,
         leave.reason,
         leave.reviewed_by_name,
@@ -762,17 +715,6 @@ const filteredLeaves = useMemo(() => {
       }
 
       /* =========================================
-         STATUS
-      ========================================= */
-
-      if (
-        leaveStatus !== "all" &&
-        leave.display_status !== leaveStatus
-      ) {
-        return false;
-      }
-
-      /* =========================================
          LEAVE TYPE
       ========================================= */
 
@@ -790,56 +732,24 @@ const filteredLeaves = useMemo(() => {
   leaveApplications,
   search,
   department,
-  leaveStatus,
   leaveType,
-  fromDate,
-  toDate,
+  leaveDates,
+  today,
 ]);
 
-const filteredLeaveSummary =
-  useMemo(() => {
-    const result = {
-      total: filteredLeaves.length,
-      pending: 0,
-      escalated: 0,
-      approved: 0,
-      rejected: 0,
-    };
-
-    filteredLeaves.forEach((leave) => {
-      const currentStatus =
-        String(
-          leave.display_status || ""
-        )
-          .trim()
-          .toLowerCase();
-
-      if (currentStatus === "pending") {
-        result.pending += 1;
-      }
-
-      if (currentStatus === "escalated") {
-        result.escalated += 1;
-      }
-
-      if (currentStatus === "approved") {
-        result.approved += 1;
-      }
-
-      if (currentStatus === "rejected") {
-        result.rejected += 1;
-      }
-    });
-
-    return result;
-  }, [filteredLeaves]);
+const filteredLeaveSummary = useMemo(() => summarizeLeaveRows(matchingLeaves), [matchingLeaves]);
+const leaveStatusOptions = ["Pending", "Escalated", "Approved", "Rejected", "Revert Applied", "Reverted", "Revert Rejected"];
+const filteredLeaves = useMemo(() => leaveStatus === "all"
+  ? matchingLeaves
+  : matchingLeaves.filter(leave => leave.display_status === leaveStatus),
+  [matchingLeaves, leaveStatus]);
 
   const displayFieldVisits = useMemo(() => coveredVisits(fieldVisits, null, true), [fieldVisits]);
-  const coveredCount = displayFieldVisits.filter(v => v.coverage_visit_id).length;
   const filteredFieldVisits = useMemo(() => {
     const term = search.trim().toLowerCase();
 
     return displayFieldVisits.filter((visit) => {
+      if (!matchesRequestDates(visit.visit_date, visit.end_date, fieldDates, today)) return false;
       const searchable = [
         visit.employee_name,
         visit.employee_code,
@@ -852,6 +762,8 @@ const filteredLeaveSummary =
         visit.reviewed_by_name,
         visit.comment,
         visit.review_remark,
+        visit.submitted_by_name,
+        ...(visit.participant_names || []),
       ]
         .filter(Boolean)
         .join(" ")
@@ -875,9 +787,11 @@ const filteredLeaveSummary =
 
       return true;
     });
-  }, [displayFieldVisits, search, department, fieldStatus]);
+  }, [displayFieldVisits, search, department, fieldStatus, fieldDates, today]);
+  const filteredFieldSummary = useMemo(() => summarizeFieldRows(filteredFieldVisits, coverageStatus), [filteredFieldVisits]);
 
  const applyFilters = () => {
+  if (isRequestTab) { fetchRequestLists(); return; }
   setPage(1);
 
   if (
@@ -906,6 +820,11 @@ const clearFilters = () => {
   setLeaveStatus("all");
   setLeaveType("all");
   setFieldStatus("all");
+  if (isRequestTab) {
+    setRequestDates({ mode: "all", from: "", to: "" });
+    fetchRequestLists();
+    return;
+  }
   setPage(1);
 
   if (
@@ -1243,7 +1162,7 @@ const employeeSummaryStatus = (record) => {
       ...(name === "duration_type" && value === "half_day"
         ? { end_date: current.start_date }
         : {}),
-      ...(name === "leave_type" && value === "festival"
+      ...(name === "leave_type" && ["festival", "mandatory"].includes(value)
         ? { duration_type: "full_day" }
         : {}),
       ...(name === "leave_type" && value === "unpaid"
@@ -1702,6 +1621,7 @@ await fetchEmployeeSummary({
       return;
     }
 
+    if (isRequestTab) { fetchRequestLists(); return; }
     fetchAttendance({
       nextPage: page,
     });
@@ -1822,7 +1742,7 @@ await fetchEmployeeSummary({
       {!["activity", "rules", "report"].includes(activeTab) && (<>
       {/* DATE CONTROLS */}
 
-      <div className="hr-date-bar">
+      {!isRequestTab && <div className="hr-date-bar">
         <button className="hr-arrow" onClick={() => navigatePeriod(-1)}>
           <ChevronLeft size={17} />
         </button>
@@ -1873,7 +1793,7 @@ await fetchEmployeeSummary({
           value={selectedDate.slice(0, 7)}
           onChange={(event) => loadSelectedMonth(event.target.value)}
         />
-      </div>
+      </div>}
 
       {/* FILTERS */}
 
@@ -1930,23 +1850,10 @@ await fetchEmployeeSummary({
               value={leaveStatus}
               onChange={(e) => setLeaveStatus(e.target.value)}
             >
-              <option value="all">All Leave Status</option>
-              <option value="Pending">Pending</option>
-              <option value="Escalated">Escalated</option>
-              <option value="Approved">Approved</option>
-              <option value="Rejected">Rejected</option>
-
-              <option value="Revert Applied">
-                Revert Applied
-              </option>
-
-              <option value="Reverted">
-                Reverted
-              </option>
-
-              <option value="Revert Rejected">
-                Revert Rejected
-              </option>
+              <option value="all">All Applications ({filteredLeaveSummary.total})</option>
+              {leaveStatusOptions.map(item => (
+                <option key={item} value={item}>{item} ({filteredLeaveSummary.byStatus[item] || 0})</option>
+              ))}
             </PhoneSelect>
 
             <PhoneSelect
@@ -1972,7 +1879,31 @@ await fetchEmployeeSummary({
             <option value="pending">Pending</option>
             <option value="approved">Approved</option>
             <option value="rejected">Rejected</option>
+            <option value="changes_requested">Changes Requested</option>
           </PhoneSelect>
+        )}
+
+        {isRequestTab && (
+          <>
+            <PhoneSelect value={requestDates.mode} onChange={e => setRequestDates(prev => ({ ...prev, mode: e.target.value }))}>
+              <option value="all">All Dates</option>
+              <option value="today">Today</option>
+              <option value="upcoming">Upcoming / Ongoing</option>
+              <option value="custom">Custom Date Range</option>
+            </PhoneSelect>
+            {requestDates.mode === "custom" && (
+              <>
+                <label style={{display:"flex",alignItems:"center",gap:6}}>
+                  <span style={{fontSize:12,color:"#64748b"}}>From</span>
+                  <input className="hr-month-picker" type="date" aria-label="Request from date" value={requestDates.from} onChange={e => setRequestDates(prev => ({ ...prev, from: e.target.value }))} />
+                </label>
+                <label style={{display:"flex",alignItems:"center",gap:6}}>
+                  <span style={{fontSize:12,color:"#64748b"}}>To</span>
+                  <input className="hr-month-picker" type="date" aria-label="Request to date" min={requestDates.from || undefined} value={requestDates.to} onChange={e => setRequestDates(prev => ({ ...prev, to: e.target.value }))} />
+                </label>
+              </>
+            )}
+          </>
         )}
 
         <button className="hr-filter-apply" onClick={applyFilters}>
@@ -1983,6 +1914,11 @@ await fetchEmployeeSummary({
           Clear
         </button>
       </div>
+      {isRequestTab && <p style={{color: requestRefreshError ? "#b45309" : "#64748b", fontSize: 12, margin: "4px 0 12px"}}>
+        {requestRefreshError || (requestUpdatedAt
+          ? `Last updated ${requestUpdatedAt.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })} · Auto-refresh every 15 seconds`
+          : "Loading latest requests…")}
+      </p>}
 
       </>)}
 
@@ -2222,18 +2158,18 @@ await fetchEmployeeSummary({
       {activeTab === "field" && (
         <>
           <div className="hr-metrics six">
-            <Metric label="Total Visits" value={fieldSummary.total || 0} />
-            <Metric label="Pending" value={Math.max(0, (fieldSummary.pending || 0) - coveredCount)} />
-            <Metric label="Approved / Covered" value={(fieldSummary.approved || 0) + coveredCount} />
-            <Metric label="Rejected" value={fieldSummary.rejected || 0} />
-            <Metric label="Employees" value={fieldSummary.employees || 0} />
-            <Metric label="Locations" value={fieldSummary.locations || 0} />
+            <Metric label="Employee Visits" value={filteredFieldSummary.total} />
+            <Metric label="Pending" value={filteredFieldSummary.pending} />
+            <Metric label="Approved / Covered" value={filteredFieldSummary.approved} />
+            <Metric label="Rejected" value={filteredFieldSummary.rejected} />
+            <Metric label="Employees" value={filteredFieldSummary.employees} />
+            <Metric label="Locations" value={filteredFieldSummary.locations} />
           </div>
 
           <section className="hr-card">
             <CardHeader
               title="Field Visits"
-              subtitle="Pending, approved and rejected field visits"
+              subtitle="All field visits, including accompanying employees"
               right={`${filteredFieldVisits.length} visits`}
             />
 
@@ -2294,7 +2230,11 @@ await fetchEmployeeSummary({
                         <Download size={14}/> Documents
                       </button>
                       {Array.isArray(visit.participant_ids) && visit.participant_ids.length > 1 &&
-                        <small style={{display:'block'}}>Group visit · {visit.participant_ids.length} employees</small>}
+                        <small style={{display:'block',whiteSpace:"normal"}} title={(visit.participant_names || []).join(", ")}>
+                          Group visit · {visit.participant_ids.length} employees
+                          {visit.submitted_by_name && String(visit.submitted_by_id) !== String(visit.employee_id) && ` · Submitted by ${visit.submitted_by_name}`}
+                          {!!visit.participant_names?.length && ` · ${visit.participant_names.join(", ")}`}
+                        </small>}
                     </span>
 
                     <span style={{whiteSpace:"normal",overflowWrap:"anywhere"}}>
@@ -2319,7 +2259,7 @@ await fetchEmployeeSummary({
   <>
     <div className="hr-metrics five">
       <Metric
-  label="All Leave"
+  label="All Applications"
   value={filteredLeaveSummary.total}
 />
 
@@ -2347,8 +2287,8 @@ await fetchEmployeeSummary({
     <section className="hr-card">
       <CardHeader
         title="Leave Applications"
-        subtitle="Pending, escalated, approved and rejected leave applications"
-        right={`${filteredLeaves.length} applications`}
+        subtitle="All submitted applications, including upcoming leaves"
+        right={`Showing ${filteredLeaves.length} of ${filteredLeaveSummary.total}`}
       />
 
       <div className="hr-leave-grid hr-table-head">
@@ -2382,7 +2322,7 @@ await fetchEmployeeSummary({
               {leave.leave_type || "-"}
               {["full_day", "half_day"].includes(normalize(leave.duration_type)) && (
                 <small style={{display:"block",marginTop:4,color:"#64748b",fontSize:12,fontWeight:400}}>
-                  {titleCase(leave.duration_type)}
+                  {titleCase(leave.duration_type)} · {Number(leave.total_days || 0)} day(s)
                 </small>
               )}
             </span>
@@ -2392,6 +2332,7 @@ await fetchEmployeeSummary({
 
               {leave.start_date !== leave.end_date &&
                 ` – ${displayDate(leave.end_date)}`}
+              {leave.applied_at && <small style={{display:"block",marginTop:4,color:"#64748b",fontSize:12}}>Applied {displayDate(leave.applied_at)}</small>}
             </span>
 
             <div>
@@ -2535,6 +2476,11 @@ await fetchEmployeeSummary({
                 </div>
 
                 <div className="hr-form hr-managed-leave-form">
+                  {leaveManagementAction !== "extra" && (
+                    <p style={{color:"#64748b",fontSize:12,margin:"4px 0 12px"}}>
+                      Upcoming leave: 3+ Casual or Privileged Leave days require 15 calendar days' advance notice. Full-day CL and PL are restricted for 10 calendar days after a long leave ends. Half-day CL remains allowed, PL is full-day only, and other leave types follow existing rules. Authorized historical recordings remain unchanged.
+                    </p>
+                  )}
                   {leaveManagementAction === "extra" ? (
                     <>
                       <div className="hr-form-two">
@@ -2611,11 +2557,11 @@ await fetchEmployeeSummary({
                           <label>Duration</label>
                           <select
                             value={
-                              managedLeaveForm.leave_type === "festival"
+                              ["festival", "mandatory"].includes(managedLeaveForm.leave_type)
                                 ? "full_day"
                                 : managedLeaveForm.duration_type
                             }
-                            disabled={managedLeaveForm.leave_type === "festival"}
+                            disabled={["festival", "mandatory"].includes(managedLeaveForm.leave_type)}
                             onChange={(event) =>
                               updateManagedLeaveForm(
                                 "duration_type",
@@ -2624,7 +2570,8 @@ await fetchEmployeeSummary({
                             }
                           >
                             <option value="full_day">Full Day</option>
-                            <option value="half_day">Half Day</option>
+                            {!["festival", "mandatory"].includes(managedLeaveForm.leave_type) &&
+                              <option value="half_day">Half Day</option>}
                           </select>
                         </div>
                       </div>

@@ -6,6 +6,7 @@ const { isAuthorizedHR } = require("../utils/hrattendanceaccess");
 
 const {
   getHrAttendance,
+  getHrRequests,
   getHrEmployeeSummary,
   saveHrAttendance,
   importHrAttendance,
@@ -75,6 +76,8 @@ const hrOrSuperadmin = (req, res, next) => {
 router.get('/rules',authMiddleware,onlyHR,hrRules.list);
 router.post('/rules',authMiddleware,onlyHR,hrRules.create);
 router.post('/rules/:id/deactivate',authMiddleware,onlyHR,hrRules.deactivate);
+
+router.get("/requests", authMiddleware, onlyHR, getHrRequests);
 
 router.get(
   "/employee-summary",

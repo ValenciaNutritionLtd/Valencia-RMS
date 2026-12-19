@@ -44,7 +44,7 @@ const LeaveInstructionsModal = ({
             </strong>
 
             <span>
-              Apply for today or a future date, for a full day or half day.
+              Apply for today or a future date, for a full day or half day. Casual Leave of 3 or more leave days requires at least 15 calendar days of advance notice.
             </span>
           </div>
 
@@ -54,9 +54,15 @@ const LeaveInstructionsModal = ({
             </strong>
 
             <span>
-              Apply at least 1 day in
-              advance and only from the
-              available earned balance.
+              Full-day leave only, from the available earned balance. Apply at least 1 calendar day in advance for 1–2 leave days, and at least 15 calendar days in advance for 3 or more leave days.
+            </span>
+          </div>
+
+          <div style={styles.rule}>
+            <strong>10-Day Gap After Long Leave</strong>
+            <span>
+              After 3 or more Casual or Privileged Leave days, full-day Casual Leave and Privileged Leave may not be taken for the next 10 calendar days, starting the day after the leave ends. Half-day Casual Leave remains permitted during the gap. Sick, Festival and Unpaid Leave continue under their existing rules.
+              You may apply in advance for leave starting after the gap, subject to the notice rule. Pending and approved applications reserve these dates; rejected or reverted applications do not.
             </span>
           </div>
 
@@ -79,8 +85,7 @@ const LeaveInstructionsModal = ({
             </strong>
 
             <span>
-              For leave types other than Casual Leave, apply at least 1 day in
-              advance except in emergencies.
+              Half-day Casual Leave is allowed from today onwards. Half-day Sick Leave is allowed only for today. Privileged Leave must be taken as a full day.
             </span>
           </div>
 

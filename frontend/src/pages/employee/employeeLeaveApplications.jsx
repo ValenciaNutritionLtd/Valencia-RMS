@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 
 import LeaveInstructionsModal from "../../components/employee/LeaveInstructionsModal";
+import { leaveScheduleMessage } from "../../utils/leaveSchedule";
 import api from "../../api/axios";
 
 const EMPTY_FORM = {
@@ -775,6 +776,8 @@ const EmployeeLeaveApplications =
       setApplications,
     ] = useState([]);
 
+    const [leaveScheduleRows, setLeaveScheduleRows] = useState(null);
+
     const [holidays, setHolidays] =
       useState([]);
 
@@ -1112,72 +1115,18 @@ const isSelectedUnpaid =
       return `${year}-${month}-${day}`;
     })();
 
-    const privilegedRuleMessage = (() => {
-      if (
-        selectedLeaveType !== "mandatory" ||
-        calculateDays <= 0
-      ) {
-        return "";
+    const leaveRuleMessage = (() => {
+      if (!selectedLeaveType || !form.start_date || calculateDays <= 0) return "";
+      if (selectedLeaveType === "mandatory" && calculateDays > selectedAvailable) {
+        return `You only have ${formatDays(selectedAvailable)} day(s) of Privileged Leave available. Please select a shorter leave duration.`;
       }
-
-      /*
-      ========================================
-      BALANCE RULE
-      ========================================
-      */
-
-      if (
-        calculateDays >
-        selectedAvailable
-      ) {
-        return `You only have ${formatDays(
-          selectedAvailable
-        )} day(s) of Privileged Leave available. Please select a shorter leave duration.`;
-      }
-
-      /*
-      ========================================
-      3+ DAYS / 15 DAYS PRIOR RULE
-      ========================================
-      */
-
-      if (
-        form.duration_type === "full_day" &&
-        calculateDays >= 3 &&
-        form.start_date
-      ) {
-        const todayParts =
-          getTodayDate()
-            .split("-")
-            .map(Number);
-
-        const minimumDate =
-          new Date(
-            todayParts[0],
-            todayParts[1] - 1,
-            todayParts[2]
-          );
-
-        minimumDate.setDate(
-          minimumDate.getDate() + 15
-        );
-
-        const minimum15DayDate =
-          `${minimumDate.getFullYear()}-${String(
-            minimumDate.getMonth() + 1
-          ).padStart(2, "0")}-${String(
-            minimumDate.getDate()
-          ).padStart(2, "0")}`;
-
-        if (
-          form.start_date <
-          minimum15DayDate
-        ) {
-          return "Privileged Leave of 3 or more consecutive days must be applied for at least 15 days in advance.";
-        }
-      }
-
-      return "";
+      return leaveScheduleMessage({
+        leave_type: selectedLeaveType,
+        start_date: form.start_date,
+        end_date: form.duration_type === "half_day" || selectedLeaveType === "festival"
+          ? form.start_date : form.end_date,
+        total_days: calculateDays,
+      }, leaveScheduleRows ?? applications);
     })();
 
     const fetchLeaveData =
@@ -1223,6 +1172,7 @@ const isSelectedUnpaid =
             );
           }
 
+          setLeaveScheduleRows(Array.isArray(response.data?.leave_schedule) ? response.data.leave_schedule : null);
           setApplications([
             ...(Array.isArray(response.data?.applications) ? response.data.applications : []),
             ...(Array.isArray(nextYearData?.applications) ? nextYearData.applications : []),
@@ -1563,53 +1513,9 @@ if (
         return;
       }
 
-      /*
-========================================
-PRIVILEGED LEAVE - 3+ DAYS RULE
-
-3 or more consecutive full days
-must be applied at least 15 days prior.
-========================================
-*/
-
-      if (
-        selectedLeaveType === "mandatory" &&
-        form.duration_type === "full_day" &&
-        calculateDays >= 3
-      ) {
-        const todayParts =
-          getTodayDate()
-            .split("-")
-            .map(Number);
-
-        const minimumDate =
-          new Date(
-            todayParts[0],
-            todayParts[1] - 1,
-            todayParts[2]
-          );
-
-        minimumDate.setDate(
-          minimumDate.getDate() + 15
-        );
-
-        const minimum15DayDate =
-          `${minimumDate.getFullYear()}-${String(
-            minimumDate.getMonth() + 1
-          ).padStart(2, "0")}-${String(
-            minimumDate.getDate()
-          ).padStart(2, "0")}`;
-
-        if (
-          form.start_date <
-          minimum15DayDate
-        ) {
-          setError(
-            "Privileged Leave for 3 or more consecutive days must be applied at least 15 days in advance."
-          );
-
-          return;
-        }
+      if (leaveRuleMessage) {
+        setError(leaveRuleMessage);
+        return;
       }
 
       /*
@@ -2538,7 +2444,7 @@ const casualAvailable = Number(
 
               {(
                 error ||
-                privilegedRuleMessage
+                leaveRuleMessage
               ) && (
                   <div
                     style={
@@ -2546,7 +2452,7 @@ const casualAvailable = Number(
                     }
                   >
                     {error ||
-                      privilegedRuleMessage}
+                      leaveRuleMessage}
                   </div>
                 )}
 
@@ -3195,7 +3101,7 @@ form.start_date === getTodayDate()
                   type="button"
                   style={
                     submitting ||
-                      privilegedRuleMessage
+                      leaveRuleMessage
                       ? styles.disabledSubmitBtn
                       : styles.submitBtn
                   }
@@ -3205,7 +3111,7 @@ form.start_date === getTodayDate()
                   disabled={
                     submitting ||
                     Boolean(
-                      privilegedRuleMessage
+                      leaveRuleMessage
                     )
                   }
                 >
