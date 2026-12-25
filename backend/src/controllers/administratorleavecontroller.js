@@ -1,4 +1,5 @@
 const db = require("../config/db");
+const { leaveAudienceScope } = require("../utils/leaveaudience");
 
 /*
 ========================================================
@@ -63,6 +64,7 @@ const getAdministratorDepartmentLeaves = async (req, res) => {
     --------------------------------------------------------
     */
 
+    const scope = leaveAudienceScope(administratorId, "employee.department_id = ?", [administrator.department_id]);
     const [leaves] = await db.query(
       `
       SELECT
@@ -131,7 +133,7 @@ const getAdministratorDepartmentLeaves = async (req, res) => {
            la.reviewed_by
 
       WHERE
-        employee.department_id = ?
+        ${scope.sql}
 
         AND employee.user_id != ?
 
@@ -148,7 +150,7 @@ const getAdministratorDepartmentLeaves = async (req, res) => {
         la.leave_id DESC
       `,
       [
-        administrator.department_id,
+        ...scope.params,
         administratorId,
       ]
     );

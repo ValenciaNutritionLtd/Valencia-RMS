@@ -5,6 +5,7 @@ const controller = require("../controllers/leavereviewcontroller");
 
 router.get(
   "/:token",
+  require("../middleware/authmiddleware"),
   controller.getLeaveReview
 );
 

@@ -1,12 +1,24 @@
 const db = require("../config/db");
+const { adminLeaveScope, leaveAudienceScope } = require("../utils/leaveaudience");
 
 const GLOBAL_LEAVE_APPROVER_EMAILS = [
   "premal.mehta@valencianutrition.com",
+  "rathika.haleangadi@valencianutrition.com",
 ];
 
 const getLeaveReview = async (req, res) => {
   try {
     const { token } = req.params;
+    const actor = req.user;
+    if (!actor?.user_id) return res.status(401).json({ success: false, message: "Login required." });
+    const role = String(actor.role_name || "").toLowerCase();
+    const global = GLOBAL_LEAVE_APPROVER_EMAILS.includes(String(actor.email || "").trim().toLowerCase());
+    if (role !== "admin" && role !== "superadmin" && !global) {
+      return res.status(403).json({ success: false, message: "Leave reviewer access denied." });
+    }
+    const scope = role === "superadmin"
+      ? leaveAudienceScope(actor.user_id)
+      : adminLeaveScope(actor, global, "la.employee_id", "r", "u");
 
     const [rows] = await db.query(
       `
@@ -44,10 +56,11 @@ const getLeaveReview = async (req, res) => {
       WHERE
         lrt.token = ?
         AND lrt.expires_at > NOW()
+        AND ${scope.sql}
 
       LIMIT 1
       `,
-      [token]
+      [token, ...scope.params]
     );
 
     if (!rows.length) {

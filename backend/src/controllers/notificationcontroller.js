@@ -1,4 +1,5 @@
 const db = require("../config/db");
+const { adminLeaveScope, leaveAudienceScope } = require("../utils/leaveaudience");
 
 
 /* =========================================================
@@ -678,275 +679,24 @@ const buildLeaveNotifications =
     events
   ) => {
 
-  let query = "";
-
-  let params = [];
-
-
-  /*
-  SUPERADMIN
-  */
-
-  if (
-    user.role_name ===
-    "superadmin"
-  ) {
-    query = `
-      SELECT
-        la.leave_id,
-        la.employee_id,
-        la.leave_type,
-
-        DATE_FORMAT(
-          la.start_date,
-          '%Y-%m-%d'
-        ) AS start_date,
-
-        DATE_FORMAT(
-          la.end_date,
-          '%Y-%m-%d'
-        ) AS end_date,
-
-        employee.full_name
-          AS employee_name,
-
-        employee_role.role_name
-          AS applicant_role
-
-      FROM leave_applications la
-
-      INNER JOIN users employee
-        ON employee.user_id =
-           la.employee_id
-
-      INNER JOIN roles employee_role
-        ON employee_role.role_id =
-           employee.role_id
-
-      WHERE
-        LOWER(
-          COALESCE(
-            la.status,
-            ''
-          )
-        ) = 'pending'
-
-        AND LOWER(
-          TRIM(
-            COALESCE(
-              employee_role.role_name,
-              ''
-            )
-          )
-        ) IN (
-          'employee',
-          'admin',
-          'administrator'
-        )
-
-      ORDER BY
-        la.applied_at DESC
-    `;
-  }
-
-
-  /*
-  ADMIN
-  */
-
-  else {
-    const isGlobalApprover =
-      GLOBAL_LEAVE_APPROVER_EMAILS
-        .includes(
-          user.email_normalized
-        );
-
-
-    if (isGlobalApprover) {
-
-      query = `
-        SELECT
-          la.leave_id,
-          la.employee_id,
-          la.leave_type,
-
-          DATE_FORMAT(
-            la.start_date,
-            '%Y-%m-%d'
-          ) AS start_date,
-
-          DATE_FORMAT(
-            la.end_date,
-            '%Y-%m-%d'
-          ) AS end_date,
-
-          employee.full_name
-            AS employee_name,
-
-          employee_role.role_name
-            AS applicant_role
-
-        FROM leave_applications la
-
-        INNER JOIN users employee
-          ON employee.user_id =
-             la.employee_id
-
-        INNER JOIN roles employee_role
-          ON employee_role.role_id =
-             employee.role_id
-
-        WHERE
-          LOWER(
-            COALESCE(
-              la.status,
-              ''
-            )
-          ) = 'pending'
-
-          AND COALESCE(
-            la.escalated_for_approval,
-            0
-          ) = 0
-
-          AND LOWER(
-            TRIM(
-              COALESCE(
-                employee_role.role_name,
-                ''
-              )
-            )
-          ) IN (
-            'employee',
-            'admin',
-            'administrator'
-          )
-
-        ORDER BY
-          la.applied_at DESC
-      `;
-
-    } else {
-
-      if (!user.department_id) {
-        return;
-      }
-
-      query = `
-        SELECT
-          la.leave_id,
-          la.employee_id,
-          la.leave_type,
-
-          DATE_FORMAT(
-            la.start_date,
-            '%Y-%m-%d'
-          ) AS start_date,
-
-          DATE_FORMAT(
-            la.end_date,
-            '%Y-%m-%d'
-          ) AS end_date,
-
-          employee.full_name
-            AS employee_name,
-
-          employee_role.role_name
-            AS applicant_role
-
-        FROM leave_applications la
-
-        INNER JOIN users employee
-          ON employee.user_id =
-             la.employee_id
-
-        INNER JOIN roles employee_role
-          ON employee_role.role_id =
-             employee.role_id
-
-        WHERE
-          LOWER(
-            COALESCE(
-              la.status,
-              ''
-            )
-          ) = 'pending'
-
-          AND COALESCE(
-            la.escalated_for_approval,
-            0
-          ) = 0
-
-          AND LOWER(
-            TRIM(
-              COALESCE(
-                employee_role.role_name,
-                ''
-              )
-            )
-          ) = 'employee'
-
-          AND (
-            EXISTS (
-              SELECT 1
-
-              FROM user_departments employee_ud
-
-              WHERE
-                employee_ud.user_id =
-                  employee.user_id
-
-                AND employee_ud.department_id
-                IN (
-                  SELECT
-                    admin_ud.department_id
-
-                  FROM user_departments admin_ud
-
-                  WHERE
-                    admin_ud.user_id = ?
-                )
-            )
-
-            OR employee.department_id
-            IN (
-              SELECT
-                admin_ud.department_id
-
-              FROM user_departments admin_ud
-
-              WHERE
-                admin_ud.user_id = ?
-            )
-
-            OR EXISTS (
-              SELECT 1
-
-              FROM user_departments employee_ud
-
-              WHERE
-                employee_ud.user_id =
-                  employee.user_id
-
-                AND employee_ud.department_id = ?
-            )
-
-            OR employee.department_id = ?
-          )
-
-        ORDER BY
-          la.applied_at DESC
-      `;
-
-      params = [
-        user.user_id,
-        user.user_id,
-        user.department_id,
-        user.department_id,
-      ];
-    }
-  }
-
+  const isSuperadmin = user.role_name === "superadmin";
+  const scope = isSuperadmin
+    ? leaveAudienceScope(user.user_id, "LOWER(TRIM(employee_role.role_name)) IN ('employee','admin','administrator')")
+    : adminLeaveScope(user, GLOBAL_LEAVE_APPROVER_EMAILS.includes(user.email_normalized));
+  const query = `
+    SELECT la.leave_id, la.employee_id, la.leave_type,
+      DATE_FORMAT(la.start_date, '%Y-%m-%d') AS start_date,
+      DATE_FORMAT(la.end_date, '%Y-%m-%d') AS end_date,
+      employee.full_name AS employee_name, employee_role.role_name AS applicant_role
+    FROM leave_applications la
+    INNER JOIN users employee ON employee.user_id = la.employee_id
+    INNER JOIN roles employee_role ON employee_role.role_id = employee.role_id
+    WHERE LOWER(COALESCE(la.status, '')) = 'pending'
+      AND ${isSuperadmin ? "1 = 1" : "COALESCE(la.escalated_for_approval, 0) = 0"}
+      AND ${scope.sql}
+    ORDER BY la.applied_at DESC
+  `;
+  const params = scope.params;
 
   const [applications] =
     await db.query(

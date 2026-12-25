@@ -1,4 +1,5 @@
 const db = require("../config/db");
+const { leaveAudienceScope, overrideExists } = require("../utils/leaveaudience");
 const privilegedLedger = require("../utils/privilegedledger");
 
 const { sendMail } =
@@ -3128,6 +3129,7 @@ const getSuperadminLeaves = async (
   res
 ) => {
   try {
+    const scope = leaveAudienceScope(req.user.user_id);
     const [applications] =
       await db.query(
         `
@@ -3154,6 +3156,7 @@ la.status,
 la.revert_status,
 la.review_remark,
 la.reviewed_by,
+la.revert_reviewed_by,
 
 la.escalated_for_approval,
 la.escalated_by,
@@ -3190,7 +3193,14 @@ DATE_FORMAT(
           r.role_name
             AS applicant_role,
 
-          (
+          CASE WHEN ${overrideExists()} THEN (
+            SELECT GROUP_CONCAT(DISTINCT selected_user.full_name ORDER BY selected_user.full_name ASC SEPARATOR ', ')
+            FROM user_mail_recipient_overrides selected_override
+            INNER JOIN users selected_user ON selected_user.user_id = selected_override.recipient_user_id
+            WHERE selected_override.source_user_id = la.employee_id
+              AND selected_override.mail_type = 'leave'
+              AND LOWER(COALESCE(selected_user.status, 'active')) = 'active'
+          ) ELSE (
   SELECT GROUP_CONCAT(
     DISTINCT admin_user.full_name
     ORDER BY admin_user.full_name ASC
@@ -3250,7 +3260,7 @@ DATE_FORMAT(
       )
     )
 
-) AS admin_name, 
+) END AS admin_name,
 
 
           reviewer.full_name
@@ -3258,6 +3268,8 @@ DATE_FORMAT(
 
           reviewer.email
   AS reviewed_by_email,
+          reviewer_role.role_name AS reviewed_by_role,
+          revert_reviewer.full_name AS revert_reviewed_by_name,
 
 escalator.full_name
   AS escalated_by_name,
@@ -3282,11 +3294,14 @@ escalator.email
         LEFT JOIN users reviewer
           ON reviewer.user_id =
              la.reviewed_by
-
+        LEFT JOIN roles reviewer_role ON reviewer_role.role_id = reviewer.role_id
+        LEFT JOIN users revert_reviewer ON revert_reviewer.user_id = la.revert_reviewed_by
 
         LEFT JOIN users escalator
           ON escalator.user_id =
              la.escalated_by
+
+        WHERE ${scope.sql}
 
         ORDER BY
           CASE
@@ -3305,7 +3320,8 @@ escalator.email
 
           la.applied_at DESC,
           la.leave_id DESC
-        `
+        `,
+        scope.params
       );
 
     const normalized =
@@ -3377,6 +3393,7 @@ escalator.email
 
     return res.json({
       success: true,
+      review_actor: { user_id: req.user.user_id, full_name: req.user.full_name, email: req.user.email },
       summary,
       applications:
         normalized,
@@ -3413,6 +3430,10 @@ const reviewSuperadminLeave = async (
   let plLock;
 
   try {
+    if (req.body?.expected_reviewer_id != null && Number(req.body.expected_reviewer_id) !== Number(req.user?.user_id)) {
+      return res.status(409).json({ success: false, message: "Reviewer account changed. Reload the leave before reviewing." });
+    }
+
     const reviewerId =
       getLoggedInUserId(req);
 
@@ -3523,6 +3544,7 @@ const reviewSuperadminLeave = async (
     =====================================================
     */
 
+    const scope = leaveAudienceScope(reviewerId);
     const [leaveRows] =
       await connection.query(
         `
@@ -3579,6 +3601,7 @@ la.half_day_session,
 
         WHERE
   la.leave_id = ?
+  AND ${scope.sql}
 
   AND LOWER(
     TRIM(
@@ -3596,7 +3619,7 @@ la.half_day_session,
 
         FOR UPDATE
         `,
-        [leaveId]
+        [leaveId, ...scope.params]
       );
 
     if (

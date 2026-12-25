@@ -187,8 +187,8 @@ const AdminLeaveApplications = () => {
         );
 
 
-            const nextApplications = Array.isArray(response.data?.applications)
-        ? response.data.applications : [];
+            const nextApplications = (Array.isArray(response.data?.applications)
+        ? response.data.applications : []).map(leave => ({ ...leave, review_actor: response.data?.admin || null }));
       setApplications(nextApplications);
 
       setSummary({
@@ -525,7 +525,8 @@ if (
 ) {
   response =
     await api.patch(
-      `/admin-leaves/${selectedLeave.leave_id}/further-approval`
+      `/admin-leaves/${selectedLeave.leave_id}/further-approval`,
+      { expected_reviewer_id: selectedLeave.review_actor?.user_id }
     );
 } else {
   response =
@@ -534,6 +535,7 @@ if (
       {
         status:
           confirmation,
+        expected_reviewer_id: selectedLeave.review_actor?.user_id,
 
         review_remark:
           reviewRemark.trim(),
@@ -604,6 +606,7 @@ if (
         `/admin-leaves/${selectedLeave.leave_id}/revert`,
         {
           status: action,
+          expected_reviewer_id: selectedLeave.review_actor?.user_id,
           review_remark:
             reviewRemark.trim(),
         }
@@ -1289,6 +1292,7 @@ return (
      {selectedLeave.revert_status ===
   "pending" && (
   <>
+    {selectedLeave.review_actor?.full_name && <p>Reviewing as: <strong>{selectedLeave.review_actor.full_name}</strong></p>}
     <label
       style={{
         ...styles.remarkField,
@@ -1724,6 +1728,7 @@ return (
   ? "Reject Leave?"
   : "Escalate this leave request?"}
               </h3>
+              {selectedLeave.review_actor?.full_name && <p>Reviewing as: <strong>{selectedLeave.review_actor.full_name}</strong></p>}
 
               <p>
                 {selectedLeave.employee_name}

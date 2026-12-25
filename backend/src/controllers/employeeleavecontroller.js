@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const db = require("../config/db");
+const { getLeaveOverrides, routeLeaveMail, resolveLeaveMail } = require("../utils/leaveaudience");
 const privilegedLedger = require("../utils/privilegedledger");
 const leaveSchedule = require("../utils/leaveschedule");
 const { sendMail } = require("../utils/emailservice");
@@ -1709,7 +1710,7 @@ try {
       backwards compatibility.
       */
 
-      const admin =
+      let admin =
         reviewUsers[0] ||
         {};
      /*
@@ -1767,100 +1768,22 @@ let finalCcRecipients = [
 ];
 
 
-/*
-======================================================
-CHECK PER-USER CUSTOM MAIL RECIPIENT OVERRIDE
-
-If Administrator has saved custom Leave recipients
-for this user, those recipients replace the default
-mail routing.
-
-This changes email delivery ONLY.
-Approval permissions remain unchanged.
-======================================================
-*/
-
+// The explicit saved list is authoritative. A failed lookup must never send to defaults.
 try {
-  const [customRecipientRows] =
-    await db.query(
-      `
-      SELECT DISTINCT
-        recipient.email
-
-      FROM user_mail_recipient_overrides override_row
-
-      INNER JOIN users recipient
-        ON recipient.user_id =
-           override_row.recipient_user_id
-
-      WHERE
-        override_row.source_user_id = ?
-
-        AND override_row.mail_type =
-            'leave'
-
-        AND LOWER(
-          COALESCE(
-            recipient.status,
-            'active'
-          )
-        ) = 'active'
-
-        AND recipient.email IS NOT NULL
-
-        AND TRIM(
-          recipient.email
-        ) != ''
-
-      ORDER BY
-        recipient.full_name ASC
-      `,
-      [employeeId]
-    );
-
-  const customLeaveRecipients = [
-    ...new Set(
-      customRecipientRows
-        .map((row) =>
-          String(
-            row.email || ""
-          )
-            .trim()
-            .toLowerCase()
-        )
-        .filter(Boolean)
-    ),
-  ];
-
-  if (
-    customLeaveRecipients.length >
-    0
-  ) {
-    finalLeaveRecipients =
-      customLeaveRecipients;
-
-    /*
-    Custom Mail To selection is treated
-    as the full recipient list.
-
-    Do not automatically add Rathika,
-    Premal or Department Admin(s) once
-    a custom override exists.
-    */
-
-    finalCcRecipients = [];
+  const overrides = await getLeaveOverrides(db, employeeId);
+  ({ to: finalLeaveRecipients, cc: finalCcRecipients } = routeLeaveMail(overrides, finalLeaveRecipients, finalCcRecipients));
+  if (overrides.length) {
+    reviewUsers = overrides.filter(row => finalLeaveRecipients.includes(String(row.email || "").trim().toLowerCase()));
+    departmentAdmins = reviewUsers;
+    admin = reviewUsers[0] || {};
   }
 } catch (mailOverrideError) {
-  /*
-  If custom lookup fails for any reason,
-  keep the existing default email logic.
-  Do not block the leave application.
-  */
-
-  console.error(
-    "Leave custom mail recipient lookup failed:",
-    mailOverrideError.message
-  );
+  finalLeaveRecipients = [];
+  finalCcRecipients = [];
+  reviewUsers = [];
+  departmentAdmins = [];
+  admin = {};
+  console.error("Leave recipient routing failed; email skipped:", mailOverrideError.message);
 }
       /*
       ======================================================
@@ -2753,7 +2676,7 @@ if (
         }
       }
 
-      const toRecipients = [
+      let toRecipients = [
         ...new Set(
           [
             PREMAL_LEAVE_EMAIL,
@@ -2778,7 +2701,7 @@ if (
         ),
       ];
 
-      const ccRecipients = [
+      let ccRecipients = [
         RATHIKA_LEAVE_EMAIL,
       ]
         .map((email) =>
@@ -2814,7 +2737,8 @@ const leaveLabel =
 
 
       try {
-        await sendMail({
+        ({ to: toRecipients, cc: ccRecipients } = await resolveLeaveMail(db, employeeId, toRecipients, ccRecipients));
+        if (toRecipients.length) await sendMail({
           to: toRecipients,
 
           cc: ccRecipients,

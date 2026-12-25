@@ -1,6 +1,7 @@
 // VALENCIA_APPROVALS_V3_FIX: saved Admin approval permissions respected for Premal.
 const crypto = require("crypto");
 const db = require("../config/db");
+const { addAdminLeaveScope, selectedRecipient, getLeaveOverrides, routeLeaveMail, canEscalateOverride } = require("../utils/leaveaudience");
 const privilegedLedger = require("../utils/privilegedledger");
 
 const { sendMail } = require("../utils/emailservice");
@@ -122,18 +123,6 @@ if (
     };
   }
 
-  if (
-  !isGlobalViewer &&
-  !admin.department_id
-) {
-    return {
-      error: {
-        status: 400,
-        message:
-          "Admin department is not assigned.",
-      },
-    };
-  }
 
  return {
   admin: {
@@ -201,69 +190,7 @@ const getAdminLeaveApplications = async (
    const whereParts = [];
 const values = [];
 
-if (
-  admin.is_global_leave_viewer
-) {
-  whereParts.push(`
-    LOWER(
-      TRIM(
-        employee_role.role_name
-      )
-    ) IN (
-      'employee',
-      'admin',
-      'administrator'
-    )
-  `);
-
-  } else {
-  whereParts.push(`
-    LOWER(
-      TRIM(
-        employee_role.role_name
-      )
-    ) = 'employee'
-  `);
-
-  whereParts.push(`
-    (
-      EXISTS (
-        SELECT 1
-        FROM user_departments employee_ud
-        WHERE employee_ud.user_id = employee.user_id
-          AND employee_ud.department_id IN (
-            SELECT admin_ud.department_id
-            FROM user_departments admin_ud
-            WHERE admin_ud.user_id = ?
-          )
-      )
-
-      OR employee.department_id IN (
-        SELECT admin_ud.department_id
-        FROM user_departments admin_ud
-        WHERE admin_ud.user_id = ?
-      )
-
-      OR EXISTS (
-        SELECT 1
-        FROM user_departments employee_ud
-        WHERE employee_ud.user_id = employee.user_id
-          AND employee_ud.department_id = ?
-      )
-
-      OR employee.department_id = ?
-    )
-  `);
-
-  values.push(
-    admin.user_id,
-    admin.user_id,
-    admin.department_id,
-    admin.department_id
-  );
-}
-
-
+addAdminLeaveScope(whereParts, values, admin, admin.is_global_leave_viewer);
 
     if (statusFilter) {
       whereParts.push(
@@ -348,6 +275,7 @@ DATE_FORMAT(
           LOWER(TRIM(employee_role.role_name)) AS applicant_role,
           /* VALENCIA_PREMAL_LEAVE_AUDIENCE_V1 */
           CASE
+            WHEN ${selectedRecipient()} THEN 1
             WHEN LOWER(TRIM(employee_role.role_name)) = 'administrator'
               AND LOWER(TRIM(employee.email)) = 'jay.more@valencianutrition.com' THEN 1
             WHEN employee.department_id = ? THEN 1
@@ -443,72 +371,13 @@ THEN 1
           la.applied_at DESC,
           la.leave_id DESC
         `,
-        [admin.department_id, admin.department_id, admin.user_id, admin.user_id, ...values]
+        [admin.user_id, admin.department_id, admin.department_id, admin.user_id, admin.user_id, ...values]
       );
 
      const summaryWhereParts = [];
 const summaryValues = [];
 
-if (
-  admin.is_global_leave_viewer
-) {
-  summaryWhereParts.push(`
-    LOWER(
-      TRIM(
-        employee_role.role_name
-      )
-    ) IN (
-      'employee',
-      'admin',
-      'administrator'
-    )
-  `);
-} else {
-  summaryWhereParts.push(`
-    LOWER(
-      TRIM(
-        employee_role.role_name
-      )
-    ) = 'employee'
-  `);
-
-  summaryWhereParts.push(`
-    (
-      EXISTS (
-        SELECT 1
-        FROM user_departments employee_ud
-        WHERE employee_ud.user_id = employee.user_id
-          AND employee_ud.department_id IN (
-            SELECT admin_ud.department_id
-            FROM user_departments admin_ud
-            WHERE admin_ud.user_id = ?
-          )
-      )
-
-      OR employee.department_id IN (
-        SELECT admin_ud.department_id
-        FROM user_departments admin_ud
-        WHERE admin_ud.user_id = ?
-      )
-
-      OR EXISTS (
-        SELECT 1
-        FROM user_departments employee_ud
-        WHERE employee_ud.user_id = employee.user_id
-          AND employee_ud.department_id = ?
-      )
-
-      OR employee.department_id = ?
-    )
-  `);
-
-  summaryValues.push(
-    admin.user_id,
-    admin.user_id,
-    admin.department_id,
-    admin.department_id
-  );
-}
+addAdminLeaveScope(summaryWhereParts, summaryValues, admin, admin.is_global_leave_viewer);
 
 const [summaryRows] =
   await db.query(
@@ -646,6 +515,10 @@ const reviewLeaveApplication = async (
   let plLock;
 
   try {
+    if (req.body?.expected_reviewer_id != null && Number(req.body.expected_reviewer_id) !== Number(req.user?.user_id)) {
+      return res.status(409).json({ success: false, message: "Reviewer account changed. Reload the leave before reviewing." });
+    }
+
     connection =
       await db.getConnection();
 
@@ -768,68 +641,7 @@ const leaveValues = [
   leaveId,
 ];
 
-if (
-  admin.is_global_leave_approver
-) {
-  leaveWhereParts.push(`
-    LOWER(
-      TRIM(
-        employee_role.role_name
-      )
-    ) IN (
-      'employee',
-      'admin',
-      'administrator'
-    )
-  `);
-} else {
-  leaveWhereParts.push(`
-    LOWER(
-      TRIM(
-        employee_role.role_name
-      )
-    ) = 'employee'
-  `);
-
-  leaveWhereParts.push(`
-    (
-      EXISTS (
-        SELECT 1
-        FROM user_departments employee_ud
-        WHERE employee_ud.user_id = employee.user_id
-          AND employee_ud.department_id IN (
-            SELECT admin_ud.department_id
-            FROM user_departments admin_ud
-            WHERE admin_ud.user_id = ?
-          )
-      )
-
-      OR employee.department_id IN (
-        SELECT admin_ud.department_id
-        FROM user_departments admin_ud
-        WHERE admin_ud.user_id = ?
-      )
-
-      OR EXISTS (
-        SELECT 1
-        FROM user_departments employee_ud
-        WHERE employee_ud.user_id = employee.user_id
-          AND employee_ud.department_id = ?
-      )
-
-      OR employee.department_id = ?
-    )
-  `);
-
-  leaveValues.push(
-    admin.user_id,
-    admin.user_id,
-    admin.department_id,
-    admin.department_id
-  );
-}
-
-
+addAdminLeaveScope(leaveWhereParts, leaveValues, admin, admin.is_global_leave_approver);
 
 const [leaveRows] =
   await connection.query(
@@ -1392,6 +1204,10 @@ const reviewLeaveRevertRequest =
     let connection;
 
     try {
+    if (req.body?.expected_reviewer_id != null && Number(req.body.expected_reviewer_id) !== Number(req.user?.user_id)) {
+      return res.status(409).json({ success: false, message: "Reviewer account changed. Reload the leave before reviewing." });
+    }
+
       connection =
         await db.getConnection();
 
@@ -1530,92 +1346,7 @@ const reviewLeaveRevertRequest =
         leaveId,
       ];
 
-      if (
-        admin
-          .is_global_leave_approver
-      ) {
-        whereParts.push(`
-          LOWER(
-            TRIM(
-              employee_role.role_name
-            )
-          ) IN (
-            'employee',
-            'admin',
-            'administrator'
-          )
-        `);
-      } else {
-        whereParts.push(`
-          LOWER(
-            TRIM(
-              employee_role.role_name
-            )
-          ) = 'employee'
-        `);
-
-        whereParts.push(`
-          (
-            EXISTS (
-              SELECT 1
-
-              FROM user_departments
-                employee_ud
-
-              WHERE
-                employee_ud.user_id =
-                  employee.user_id
-
-                AND
-                employee_ud.department_id
-                IN (
-                  SELECT
-                    admin_ud.department_id
-
-                  FROM user_departments
-                    admin_ud
-
-                  WHERE
-                    admin_ud.user_id = ?
-                )
-            )
-
-            OR employee.department_id IN (
-              SELECT
-                admin_ud.department_id
-
-              FROM user_departments
-                admin_ud
-
-              WHERE
-                admin_ud.user_id = ?
-            )
-
-            OR EXISTS (
-              SELECT 1
-
-              FROM user_departments
-                employee_ud
-
-              WHERE
-                employee_ud.user_id =
-                  employee.user_id
-
-                AND
-                employee_ud.department_id = ?
-            )
-
-            OR employee.department_id = ?
-          )
-        `);
-
-        values.push(
-          admin.user_id,
-          admin.user_id,
-          admin.department_id,
-          admin.department_id
-        );
-      }
+      addAdminLeaveScope(whereParts, values, admin, admin.is_global_leave_approver);
 
       const [leaveRows] =
         await connection.query(
@@ -2260,6 +1991,10 @@ const furtherApproveLeaveApplication = async (
   let connection;
 
   try {
+    if (req.body?.expected_reviewer_id != null && Number(req.body.expected_reviewer_id) !== Number(req.user?.user_id)) {
+      return res.status(409).json({ success: false, message: "Reviewer account changed. Reload the leave before reviewing." });
+    }
+
     connection =
       await db.getConnection();
 
@@ -2353,66 +2088,7 @@ const escalationValues = [
   leaveId,
 ];
 
-if (
-  admin.is_global_leave_approver
-) {
-  escalationWhereParts.push(`
-    LOWER(
-      TRIM(
-        employee_role.role_name
-      )
-    ) IN (
-      'employee',
-      'admin',
-      'administrator'
-    )
-  `);
-} else {
-  escalationWhereParts.push(`
-    LOWER(
-      TRIM(
-        employee_role.role_name
-      )
-    ) = 'employee'
-  `);
-
-  escalationWhereParts.push(`
-    (
-      EXISTS (
-        SELECT 1
-        FROM user_departments employee_ud
-        WHERE employee_ud.user_id = employee.user_id
-          AND employee_ud.department_id IN (
-            SELECT admin_ud.department_id
-            FROM user_departments admin_ud
-            WHERE admin_ud.user_id = ?
-          )
-      )
-
-      OR employee.department_id IN (
-        SELECT admin_ud.department_id
-        FROM user_departments admin_ud
-        WHERE admin_ud.user_id = ?
-      )
-
-      OR EXISTS (
-        SELECT 1
-        FROM user_departments employee_ud
-        WHERE employee_ud.user_id = employee.user_id
-          AND employee_ud.department_id = ?
-      )
-
-      OR employee.department_id = ?
-    )
-  `);
-
-  escalationValues.push(
-    admin.user_id,
-    admin.user_id,
-    admin.department_id,
-    admin.department_id
-  );
-}
+addAdminLeaveScope(escalationWhereParts, escalationValues, admin, admin.is_global_leave_approver);
 
     const [leaveRows] =
       await connection.query(
@@ -2496,6 +2172,11 @@ d.department_name,
 
     const leave =
       leaveRows[0];
+    const leaveOverrides = await getLeaveOverrides(connection, leave.employee_id);
+    if (!canEscalateOverride(leaveOverrides)) {
+      await connection.rollback();
+      return res.status(403).json({ success: false, message: "This leave has selected reviewers. Further approval requires a selected Superadmin." });
+    }
 
       const revertStatus =
   String(
@@ -2716,7 +2397,7 @@ for escalated leave review.
   .trim()
   .toLowerCase();
 
-const toRecipients = [
+let toRecipients = [
   ...new Set(
     [
       PREMAL_LEAVE_EMAIL,
@@ -2736,7 +2417,7 @@ const toRecipients = [
   ),
 ]; 
 
-const ccRecipients = [
+let ccRecipients = [
   RATHIKA_LEAVE_EMAIL,
 ].filter(
   (email) =>
@@ -2749,6 +2430,8 @@ const ccRecipients = [
 );
 
   
+
+    ({ to: toRecipients, cc: ccRecipients } = routeLeaveMail(leaveOverrides, toRecipients, ccRecipients));
 
     const leaveLabel =
       getLeaveLabel(

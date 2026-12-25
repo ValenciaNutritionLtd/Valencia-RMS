@@ -1,4 +1,5 @@
 import { getEffectiveLeaveStatus } from "../../utils/effectiveLeaveStatus";
+import { leaveReviewerDisplay } from "../../utils/leaveReviewer";
 import {
   useEffect,
   useMemo,
@@ -178,13 +179,8 @@ const getStatusLabel = (leave) => {
         );
 
       setApplications(
-        Array.isArray(
-          response.data
-            ?.applications
-        )
-          ? response.data
-              .applications
-          : []
+        (Array.isArray(response.data?.applications) ? response.data.applications : [])
+          .map(leave => ({ ...leave, review_actor: response.data?.review_actor || null }))
       );
 
       setSummary({
@@ -548,6 +544,7 @@ if (leaveType === "sick") {
             {
               status:
                 confirmation,
+              expected_reviewer_id: selectedLeave.review_actor?.user_id,
 
               review_remark:
                 reviewRemark.trim(),
@@ -848,7 +845,7 @@ return (
 </th>
 
 <th style={styles.headCell}>
-  Admin
+  Reviewer / Assigned Admin
 </th>
 
 <th
@@ -953,9 +950,12 @@ return (
 </td>
 
 <td style={styles.cell}>
-  <strong>
-    {leave.admin_name || "-"}
+  <strong title={leaveReviewerDisplay(leave).email || undefined}>
+    {leaveReviewerDisplay(leave).name}
   </strong>
+  {String(leave.revert_status || "").toLowerCase() === "approved" && leave.revert_reviewed_by_name && (
+    <small style={styles.cellSmall}>Reverted by: {leave.revert_reviewed_by_name}</small>
+  )}
 </td>
 
 <td
@@ -1583,8 +1583,7 @@ return (
           styles.reviewedValue
         }
       >
-        {selectedLeave.reviewed_by_name ||
-          "Not available"}
+        {leaveReviewerDisplay(selectedLeave).name}
       </strong>
     </div>
 
@@ -1622,7 +1621,7 @@ return (
           styles.reviewedLabel
         }
       >
-        Reviewed As
+        Reviewer Account Role
       </span>
 
       <strong
@@ -1630,20 +1629,7 @@ return (
           styles.reviewedValue
         }
       >
-        {String(
-          selectedLeave.applicant_role ||
-            ""
-        )
-          .trim()
-          .toLowerCase() ===
-        "admin"
-          ? "Superadmin Review"
-          : Number(
-              selectedLeave
-                .escalated_for_approval
-            ) === 1
-          ? "Superadmin Review"
-          : "Department Admin Review"}
+        {leaveReviewerDisplay(selectedLeave).role || "Not recorded"}
       </strong>
     </div>
 
@@ -1659,19 +1645,7 @@ return (
             styles.reviewedLabel
           }
         >
-          {String(
-            selectedLeave.applicant_role ||
-              ""
-          )
-            .trim()
-            .toLowerCase() ===
-            "admin" ||
-          Number(
-            selectedLeave
-              .escalated_for_approval
-          ) === 1
-            ? "Superadmin Remark"
-            : "Admin Remark"}
+          Review Remark
         </span>
 
         <strong
@@ -1710,6 +1684,7 @@ return (
                   : "Reject Leave?"}
               </h3>
 
+              {selectedLeave.review_actor?.full_name && <p>Reviewing as: <strong>{selectedLeave.review_actor.full_name}</strong></p>}
               <p>
                 {selectedLeave.employee_name}
                 <br />

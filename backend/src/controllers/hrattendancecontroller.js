@@ -1,4 +1,5 @@
 const db = require("../config/db");
+const { leaveAudienceScope, restrictLeaveInbox } = require("../utils/leaveaudience");
 const privilegedLedger = require("../utils/privilegedledger");
 const leaveSchedule = require("../utils/leaveschedule");
 const { parse } = require("csv-parse/sync");
@@ -671,7 +672,7 @@ const getHrRequests = async (req, res) => {
     const users = await getActiveHrUsers();
     const lists = await buildHrRequestLists(users, await loadHrRequestRows(users));
     res.set("Cache-Control", "no-store");
-    return res.json({ success: true, ...lists });
+    return res.json({ success: true, review_actor: { user_id: req.user.user_id, full_name: req.user.full_name, email: req.user.email }, ...await restrictLeaveInbox(db, lists, req.user.user_id) });
   } catch (error) {
     console.error("HR request lists:", error);
     return res.status(500).json({ success: false, message: "Failed to load HR leave and field visit requests." });
@@ -2074,14 +2075,11 @@ const getHrAttendance = async (
       });
     }
 
-    const result =
-      await buildHrAttendanceData(
-        fromDate,
-        toDate
-      );
+    const result = await restrictLeaveInbox(db, await buildHrAttendanceData(fromDate, toDate), req.user.user_id);
 
     return res.json({
       success: true,
+      review_actor: { user_id: req.user.user_id, full_name: req.user.full_name, email: req.user.email },
 
       date_range: {
         from_date:
@@ -3902,6 +3900,10 @@ const approveHrLeaveApplication = async (
   let plLock;
 
   try {
+    if (req.body?.expected_reviewer_id != null && Number(req.body.expected_reviewer_id) !== Number(req.user?.user_id)) {
+      return res.status(409).json({ success: false, message: "Reviewer account changed. Reload the leave before reviewing." });
+    }
+
     if (!isAuthorizedHR(req)) {
       return res.status(403).json({
         success: false,
@@ -3955,6 +3957,7 @@ const approveHrLeaveApplication = async (
     await connection
       .beginTransaction();
 
+    const scope = leaveAudienceScope(hrUserId);
     const [leaveRows] =
       await connection.query(
         `
@@ -3970,14 +3973,14 @@ const approveHrLeaveApplication = async (
 
         FROM leave_applications la
 
-        WHERE la.leave_id = ?
+        WHERE la.leave_id = ? AND ${scope.sql}
 
         LIMIT 1
 
         FOR UPDATE
         `,
         [
-          leaveId,
+          leaveId, ...scope.params,
         ]
       );
 

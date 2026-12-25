@@ -326,7 +326,7 @@ const [
   ========================================================= */
 
   const applyRequestLists = (data) => {
-    setLeaveApplications(Array.isArray(data.leave_applications) ? data.leave_applications : []);
+    setLeaveApplications((Array.isArray(data.leave_applications) ? data.leave_applications : []).map(leave => ({ ...leave, review_actor: data.review_actor || null })));
     setFieldVisits(Array.isArray(data.field_visits) ? data.field_visits : []);
     setRequestUpdatedAt(new Date());
     setRequestRefreshError("");
@@ -541,7 +541,7 @@ const [
 
   useEffect(() => {
     setSelectedLeave(previous => previous
-      ? (leaveApplications.find(item => String(item.leave_id) === String(previous.leave_id)) || previous)
+      ? ({ ...(leaveApplications.find(item => String(item.leave_id) === String(previous.leave_id)) || previous), review_actor: previous.review_actor })
       : null);
   }, [leaveApplications]);
 
@@ -966,6 +966,7 @@ const employeeSummaryStatus = (record) => {
         `/admin-leaves/${leave.leave_id}/status`,
         {
           status: nextStatus,
+          expected_reviewer_id: leave.review_actor?.user_id,
           review_remark: reviewRemark.trim(),
         }
       );
@@ -1025,6 +1026,7 @@ const employeeSummaryStatus = (record) => {
           `/admin-leaves/${leave.leave_id}/revert`,
           {
             status: nextStatus,
+            expected_reviewer_id: leave.review_actor?.user_id,
 
             review_remark:
               reviewRemark.trim(),
@@ -3033,6 +3035,7 @@ await fetchEmployeeSummary({
             <Detail label="Days" value={selectedLeave.total_days} />
             <Detail label="Reason" value={selectedLeave.reason} />
             <Detail label="Status" value={selectedLeave.display_status} />
+            {(selectedLeave.display_status === "Pending" || String(selectedLeave.revert_status || "").toLowerCase() === "pending") && selectedLeave.review_actor?.full_name && <Detail label="Reviewing as" value={selectedLeave.review_actor.full_name} />}
             <Detail
               label="Reviewed By"
               value={selectedLeave.reviewed_by_name}
