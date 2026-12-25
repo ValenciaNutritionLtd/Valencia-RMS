@@ -570,8 +570,8 @@ BUILD FINAL BALANCES
 */
 
 // Leave policy helper, injected into leavepolicy.js immediately before buildLeaveBalances.
-// Applies a nine-day ceiling only to year-end carried accrued Privileged Leave.
-// Separate HR-granted extra leave remains outside that ceiling, consistent with prior policy.
+// Applies a nine-day ceiling to all unused Privileged Leave at year-end,
+// including HR/Administrator grants. Fresh accrual and new-year grants are separate.
 const MAX_PRIVILEGED_CARRY = 9;
 const getPrivilegedBalanceInYear = async (db, employeeId, year, excludeLeaveId = null) => {
   return require('./privilegedledger').load(db, employeeId, excludeLeaveId, getIndiaToday(), year);

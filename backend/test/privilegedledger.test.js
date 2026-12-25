@@ -14,13 +14,13 @@ test('upcoming month credit on preceding last date, with no duplicate',()=>{
   assert.equal(accrued(2027,'2026-12-31'),1.5);
   assert.equal(accrued(2027,'2027-01-01'),1.5);
 });
-test('nine-day regular carry cap; extra grant remains separate',()=>{const x=ledger([],3,'2028-01-01',2028);assert.equal(x.carry_in,9);assert.equal(x.earned,13.5);assert.equal(x.available,13.5);});
+test('nine-day combined carry cap includes extra grants',()=>{const x=ledger([],3,'2028-01-01',2028);assert.equal(x.carry_in,9);assert.equal(x.earned,10.5);assert.equal(x.available,10.5);});
 test('extra leave consumed only once',()=>{const x=ledger([row('2026-12-01',8,'approved','2026-12-09')],2,'2027-01-01',2027);assert.equal(x.earned,1.5);assert.equal(x.available,1.5);});
 test('reversal request remains reserved; approved reversal restores; rejected application not counted',()=>{const rows=[row('2026-12-01',1,'approved','2026-12-01','pending'),row('2026-12-02',1,'approved','2026-12-02','approved'),row('2026-12-03',1,'rejected')];assert.equal(ledger(rows,0,today,2026).available,3.5);});
 test('split cross-year applications by working days excluding Sundays',()=>{assert.deepEqual(allocation(row('2026-12-31',3,'approved','2027-01-02')),[{year:2026,days:1},{year:2027,days:2}]);assert.throws(()=>allocation(row('2026-12-31',4,'approved','2027-01-02')),/reconciliation/);});
 test('future carry cap protects reservations even if current balance is larger',()=>{assert.equal(ledger([],0,'2027-12-31',2028).available,10.5);assert.equal(ledger([],0,'2027-12-31',2028,row('2028-01-01',10)).allowed,true);assert.equal(ledger([],0,'2027-12-31',2028,row('2028-01-01',11)).allowed,false);});
 test('existing historical deficit is carried, not wiped',()=>{const x=ledger([row('2026-12-01',8)],0,'2027-01-01',2027);assert.equal(x.available,0);assert.equal(x.overcommitted,0.5);});
-test('database loader excludes only specified request and reads grants once',async()=>{let calls=[];let db={query:async(sql,args)=>{calls.push({sql,args});return calls.length===1?[[row('2027-01-23',1)]]:[[{extra_days:3.5}]];}};const x=await load(db,42,9,today,2027);assert.equal(x.available,7);assert.deepEqual(calls[0].args,[42,'2026-09-01',9]);assert.match(calls[0].sql,/leave_id<>\?/);assert.equal(calls.length,2);});
+test('database loader excludes only specified request and reads dated grants once',async()=>{let calls=[];let db={query:async(sql,args)=>{calls.push({sql,args});return calls.length===1?[[row('2027-01-23',1)]]:calls.length===2?[[{Field:'created_at'}]]:[[{adjustment_year:2026,extra_days:3.5}]];}};const x=await load(db,42,9,today,2027);assert.equal(x.available,7);assert.deepEqual(calls[0].args,[42,'2026-09-01',9]);assert.match(calls[0].sql,/leave_id<>\?/);assert.match(calls[2].sql,/UNIX_TIMESTAMP\(created_at\) \+ 19800/);assert.equal(calls.length,3);});
 
 test('November 30 dashboard and December 1 application use advance credit once',()=>{
   const rows=[row('2026-11-20',2)];
@@ -38,4 +38,34 @@ test('January advance is visible and spendable before rollover, but not duplicat
   assert.equal(ledger(reserved,0,'2026-12-31',2026).available,0.5);
   assert.equal(ledger(reserved,0,'2027-01-01',2027).available,0.5);
   assert.equal(ledger([],0,'2028-01-01',2028).available,10.5);
+});
+
+test('2026 adjustments are capped together, not before year end; January credit is not clipped',()=>{
+  const rows=[row('2026-12-01',1)];
+  assert.equal(ledger(rows,7,'2026-12-30',2026).available,12);
+  const x=ledger(rows,7,'2027-01-01',2027);
+  assert.equal(x.carry_in,9);
+  assert.equal(x.available,10.5);
+  assert.equal(ledger(rows,7,'2027-01-30',2027).available,10.5);
+  assert.equal(ledger(rows,7,'2027-01-31',2027).available,12);
+});
+test('new-year grant is not retroactively capped during the previous rollover',()=>{
+  const dated=[{year:2026,days:7},{year:2027,days:3}];
+  const x=ledger([row('2026-12-01',1)],dated,'2027-01-01',2027);
+  assert.equal(x.carry_in,9);assert.equal(x.available,13.5);
+});
+test('existing future approval is reserved after cap, not deleted',()=>{
+  const x=ledger([row('2026-12-01',3.5),row('2027-01-23',4)],7,'2027-01-01',2027);
+  assert.equal(x.carry_in,9);assert.equal(x.available,6.5);assert.equal(x.used,4);
+});
+test('negative adjustments still reduce entitlement without expiring debt',()=>{
+  const x=ledger([],[{year:2026,days:7},{year:2027,days:-2}],'2027-01-01',2027);
+  assert.equal(x.carry_in,9);assert.equal(x.available,8.5);
+});
+test('database loader supports adjusted_at, rejects missing or undated adjustment history',async()=>{
+  const make=(columns,grants)=>({query:async sql=>sql.includes('leave_applications')?[[]]:sql.startsWith('SHOW')?[columns]:[grants]});
+  const x=await load(make([{Field:'adjusted_at'}],[{adjustment_year:2026,extra_days:7}]),42,null,'2027-01-01',2027);
+  assert.equal(x.available,10.5);
+  await assert.rejects(load(make([],[]),42,null,'2027-01-01',2027),/dated/);
+  await assert.rejects(load(make([{Field:'created_at'}],[{adjustment_year:null,extra_days:7}]),42,null,'2027-01-01',2027),/adjustment year/);
 });

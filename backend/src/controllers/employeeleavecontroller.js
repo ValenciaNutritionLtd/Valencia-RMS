@@ -527,8 +527,7 @@ const getEmployeeLeaveSummary =
       const employeeId =
         req.user.user_id;
 
-      const currentYear =
-        new Date().getFullYear();
+      const currentYear = Number(getIndiaToday().slice(0, 4));
 
       const requestedYear =
         Number(
@@ -3079,87 +3078,37 @@ GET /api/employee-leaves/holidays
 ========================================================
 */
 
-const getEmployeeHolidayCalendar =
-  async (req, res) => {
-    try {
-      const employeeId =
-        req.user.user_id;
-
-      const [selectedRows] =
-        await db.query(
-          `
-          SELECT
-            DATE_FORMAT(
-              holiday_date,
-              '%Y-%m-%d'
-            ) AS holiday_date,
-
-            holiday_name
-
-          FROM employee_optional_holidays
-
-          WHERE
-            employee_id = ?
-
-            AND holiday_year = 2026
-
-          ORDER BY
-            holiday_date ASC
-          `,
-          [employeeId]
-        );
-
-      const selectedDates =
-        new Set(
-          selectedRows.map(
-            (row) =>
-              row.holiday_date
-          )
-        );
-
-      const holidays =
-        HOLIDAYS_2026.map(
-          (holiday) => ({
-            ...holiday,
-
-            selected:
-              selectedDates.has(
-                holiday.date
-              ),
-          })
-        );
-
-      return res.json({
-        success: true,
-
-        year: 2026,
-
-        max_optional: 2,
-
-        selected_count:
-          selectedRows.length,
-
-        holidays,
-      });
-    } catch (error) {
-      console.error(
-        "Get employee holiday calendar error:",
-        error
-      );
-
-      return res
-        .status(500)
-        .json({
-          success: false,
-
-          message:
-            "Failed to load holiday calendar.",
-
-          error:
-            error.message,
-        });
+const getEmployeeHolidayCalendar = async (req, res) => {
+  try {
+    const employeeId = req.user.user_id;
+    const year = Number(req.query?.year ?? getIndiaToday().slice(0, 4));
+    if (!Number.isInteger(year) || year < 2026 || year > 9999) {
+      return res.status(400).json({ success: false, message: "Invalid holiday year." });
     }
-  };
+    // The actual holiday date is authoritative: older 2027 selections may
+    // have been incorrectly recorded with holiday_year = 2026.
+    const [selectedRows] = await db.query(
+      `SELECT DATE_FORMAT(holiday_date, '%Y-%m-%d') AS holiday_date, holiday_name
+       FROM employee_optional_holidays WHERE employee_id = ?
+       ORDER BY holiday_date ASC`, [employeeId]
+    );
+    const selectedDates = new Set(selectedRows.map(row => row.holiday_date));
+    const selectedCount = [...selectedDates].filter(date => date.startsWith(`${year}-`)).length;
+    // Existing application pages request all configured dates so next-year
+    // festival leave can still be applied for in December.
+    const source = req.query?.year == null ? HOLIDAYS_2026 :
+      HOLIDAYS_2026.filter(holiday => holiday.date.startsWith(`${year}-`));
+    return res.json({
+      success: true, year,
+      max_optional: getAnnualEntitlements(year).festival,
+      selected_count: selectedCount,
+      holidays: source.map(holiday => ({ ...holiday, selected: selectedDates.has(holiday.date) })),
+    });
+  } catch (error) {
+    console.error("Get employee holiday calendar error:", error);
+    return res.status(500).json({ success: false, message: "Failed to load holiday calendar.", error: error.message });
+  }
+};
 
 /*
 ========================================================
@@ -3168,202 +3117,52 @@ POST /api/employee-leaves/holidays/toggle
 ========================================================
 */
 
-const toggleEmployeeOptionalHoliday =
-  async (req, res) => {
-    try {
-      const employeeId =
-        req.user.user_id;
-
-      const holidayDate =
-        String(
-          req.body
-            .holiday_date ||
-            ""
-        ).trim();
-
-      const holiday =
-        HOLIDAYS_2026.find(
-          (item) =>
-            item.date ===
-            holidayDate
-        );
-
-      if (!holiday) {
-        return res
-          .status(400)
-          .json({
-            success: false,
-
-            message:
-              "Invalid holiday.",
-          });
-      }
-
-      if (
-        holiday.type ===
-        "fixed"
-      ) {
-        return res
-          .status(400)
-          .json({
-            success: false,
-
-            message:
-              "This is already a fixed company holiday.",
-          });
-      }
-
-      const today =
-        getIndiaToday();
-
-      if (
-        holidayDate <
-        today
-      ) {
-        return res
-          .status(400)
-          .json({
-            success: false,
-
-            message:
-              "Past holidays cannot be selected.",
-          });
-      }
-
-      
-      const [existingRows] =
-        await db.query(
-          `
-          SELECT
-            selection_id
-
-          FROM employee_optional_holidays
-
-          WHERE
-            employee_id = ?
-
-            AND holiday_date = ?
-
-          LIMIT 1
-          `,
-          [
-            employeeId,
-            holidayDate,
-          ]
-        );
-
-      if (
-        existingRows.length >
-        0
-      ) {
-        await db.query(
-          `
-          DELETE FROM employee_optional_holidays
-
-          WHERE
-            employee_id = ?
-
-            AND holiday_date = ?
-          `,
-          [
-            employeeId,
-            holidayDate,
-          ]
-        );
-
-        return res.json({
-          success: true,
-
-          selected: false,
-
-          message:
-            "Optional holiday removed.",
-        });
-      }
-
-      const [countRows] =
-        await db.query(
-          `
-          SELECT
-            COUNT(*) AS selected_count
-
-          FROM employee_optional_holidays
-
-          WHERE
-            employee_id = ?
-
-            AND holiday_year = 2026
-          `,
-          [employeeId]
-        );
-
-      const selectedCount =
-        Number(
-          countRows[0]
-            ?.selected_count ||
-            0
-        );
-
-      if (
-        selectedCount >= 2
-      ) {
-        return res
-          .status(400)
-          .json({
-            success: false,
-
-            message:
-             "You have already selected your 2 optional festival holidays for 2026.",
-          });
-      }
-
-      await db.query(
-        `
-        INSERT INTO employee_optional_holidays (
-          employee_id,
-          holiday_date,
-          holiday_name,
-          holiday_year
-        )
-
-        VALUES (
-          ?, ?, ?, 2026
-        )
-        `,
-        [
-          employeeId,
-          holiday.date,
-          holiday.name,
-        ]
-      );
-
-      return res.json({
-        success: true,
-
-        selected: true,
-
-        message:
-          `${holiday.name} selected as an optional holiday.`,
-      });
-    } catch (error) {
-      console.error(
-        "Toggle optional holiday error:",
-        error
-      );
-
-      return res
-        .status(500)
-        .json({
-          success: false,
-
-          message:
-            "Failed to update optional holiday.",
-
-          error:
-            error.message,
-        });
+const toggleEmployeeOptionalHoliday = async (req, res) => {
+  let connection, lockKey;
+  try {
+    const employeeId = req.user.user_id;
+    const holidayDate = String(req.body.holiday_date || "").trim();
+    const holiday = HOLIDAYS_2026.find(item => item.date === holidayDate);
+    if (!holiday) return res.status(400).json({ success: false, message: "Invalid holiday." });
+    if (holiday.type === "fixed") return res.status(400).json({ success: false, message: "This is already a fixed company holiday." });
+    if (holidayDate < getIndiaToday()) return res.status(400).json({ success: false, message: "Past holidays cannot be selected." });
+    const holidayYear = Number(holidayDate.slice(0, 4));
+    const maxOptional = getAnnualEntitlements(holidayYear).festival;
+    // Serialize count and insert for the same employee, including retries.
+    connection = await db.getConnection();
+    lockKey = await privilegedLedger.lock(connection, employeeId);
+    const [existingRows] = await connection.query(
+      "SELECT selection_id FROM employee_optional_holidays WHERE employee_id = ? AND holiday_date = ? LIMIT 1",
+      [employeeId, holidayDate]
+    );
+    if (existingRows.length > 0) {
+      await connection.query("DELETE FROM employee_optional_holidays WHERE employee_id = ? AND holiday_date = ?", [employeeId, holidayDate]);
+      return res.json({ success: true, selected: false, message: "Optional holiday removed." });
     }
-  };
+    const [countRows] = await connection.query(
+      `SELECT COUNT(DISTINCT holiday_date) AS selected_count FROM employee_optional_holidays
+       WHERE employee_id = ? AND holiday_date >= ? AND holiday_date < ?`,
+      [employeeId, `${holidayYear}-01-01`, `${holidayYear + 1}-01-01`]
+    );
+    if (Number(countRows[0]?.selected_count || 0) >= maxOptional) {
+      return res.status(400).json({ success: false, message: `You have already selected your ${maxOptional} optional festival holidays for ${holidayYear}.` });
+    }
+    await connection.query(
+      `INSERT INTO employee_optional_holidays (employee_id, holiday_date, holiday_name, holiday_year) VALUES (?, ?, ?, ?)`,
+      [employeeId, holiday.date, holiday.name, holidayYear]
+    );
+    return res.json({ success: true, selected: true, message: `${holiday.name} selected as an optional holiday.` });
+  } catch (error) {
+    console.error("Toggle optional holiday error:", error);
+    return res.status(500).json({ success: false, message: "Failed to update optional holiday.", error: error.message });
+  } finally {
+    if (connection) {
+      try { await privilegedLedger.unlock(connection, lockKey); }
+      catch (error) { console.error("Optional holiday lock release failed:", error); }
+      finally { connection.release(); }
+    }
+  }
+};
 
 module.exports = {
   getEmployeeLeaveSummary,

@@ -119,11 +119,12 @@ const getDurationLabel = (application) => {
   return "Half Day";
 };
 
-const BalanceCard = ({ leave, balance, onApply }) => {
+const BalanceCard = ({ leave, balance, onApply, nextYearFestivalAvailable = 0 }) => {
   const isPrivileged = leave.key === "mandatory";
   const isFestival = leave.key === "festival";
 
   const available = Number(balance.available ?? balance.remaining ?? 0);
+  const canApply = available > 0 || (isFestival && nextYearFestivalAvailable > 0);
   const used = Number(balance.used || 0);
   const pending = Number(balance.pending || 0);
   const total = isPrivileged
@@ -193,15 +194,15 @@ const BalanceCard = ({ leave, balance, onApply }) => {
 
       <button
         type="button"
-        disabled={available <= 0}
+        disabled={!canApply}
         style={{
           ...styles.applyBtn,
-          ...(available <= 0 ? styles.disabledApplyBtn : {}),
+          ...(!canApply ? styles.disabledApplyBtn : {}),
         }}
-        onClick={() => available > 0 && onApply(leave.key)}
+        onClick={() => canApply && onApply(leave.key)}
       >
         <Send size={18} />
-        {available <= 0
+        {!canApply
           ? "No Leave Available"
           : isFestival
          ? "Apply Festival Leave"
@@ -298,6 +299,7 @@ const AdministratorLeaveApplications = () => {
   const [applications, setApplications] = useState([]);
   const [leaveScheduleRows, setLeaveScheduleRows] = useState(null);
   const [holidays, setHolidays] = useState([]);
+  const [nextYearFestivalBalance, setNextYearFestivalBalance] = useState(null);
 
   const [departmentLeaves, setDepartmentLeaves] = useState([]);
   const [departmentLoading, setDepartmentLoading] = useState(false);
@@ -467,8 +469,9 @@ return workingDays;
     ? Infinity
     : selectedLeaveType
     ? Number(
-        balances[selectedLeaveType]?.available ??
-          balances[selectedLeaveType]?.remaining ??
+        (selectedLeaveType === "festival" && form.start_date.slice(0,4) === String(new Date().getFullYear() + 1)
+          ? nextYearFestivalBalance?.available ?? nextYearFestivalBalance?.remaining
+          : balances[selectedLeaveType]?.available ?? balances[selectedLeaveType]?.remaining) ??
           0
       )
     : 0;
@@ -479,6 +482,15 @@ return workingDays;
       setError("");
 
       const response = await api.get("/employee-leaves/summary");
+      let nextYearData = {};
+      try {
+        const nextYearResponse = await api.get("/employee-leaves/summary", { params: { year: new Date().getFullYear() + 1 } });
+        nextYearData = nextYearResponse.data || {};
+        setNextYearFestivalBalance(nextYearData.balances?.festival || null);
+      } catch (futureError) {
+        console.error("Next-year leave summary unavailable:", futureError);
+        setNextYearFestivalBalance(null);
+      }
 
       if (response.data?.balances) {
         setBalances((previous) => ({
@@ -492,11 +504,10 @@ return workingDays;
       }
 
       setLeaveScheduleRows(Array.isArray(response.data?.leave_schedule) ? response.data.leave_schedule : null);
-      setApplications(
-        Array.isArray(response.data?.applications)
-          ? response.data.applications
-          : []
-      );
+      setApplications([
+        ...(Array.isArray(response.data?.applications) ? response.data.applications : []),
+        ...(Array.isArray(nextYearData.applications) ? nextYearData.applications : []),
+      ]);
     } catch (err) {
       console.error("Fetch employee leave data error:", err);
 
@@ -879,6 +890,7 @@ if (isUnpaid && !form.subject.trim()) {
             leave={leave}
             balance={balances[leave.key] || {}}
             onApply={openApplyModal}
+            nextYearFestivalAvailable={Number(nextYearFestivalBalance?.available ?? nextYearFestivalBalance?.remaining ?? 0)}
           />
         ))}
       </div>

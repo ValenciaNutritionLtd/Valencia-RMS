@@ -228,6 +228,7 @@ const BalanceCard = ({
   leave,
   balance,
   onApply,
+  nextYearFestivalAvailable = 0,
   unpaidSickPendingDays = 0,
   unpaidSickApprovedDays = 0,
 }) => {
@@ -248,6 +249,7 @@ const BalanceCard = ({
 
   const isUnpaidSick =
     isSick && available <= 0;
+  const canApplyPaid = available > 0 || (isFestival && nextYearFestivalAvailable > 0);
 
   const used = Number(
     balance.used || 0
@@ -429,15 +431,14 @@ const BalanceCard = ({
       <button
         type="button"
         disabled={
-          available <= 0 &&
-          !isUnpaidSick
+          !canApplyPaid && !isUnpaidSick
         }
         style={{
           ...styles.applyBtn,
 
           ...(isUnpaidSick
             ? styles.unpaidSickApplyBtn
-            : available <= 0
+            : !canApplyPaid
               ? styles.disabledApplyBtn
               : {}),
         }}
@@ -447,7 +448,7 @@ const BalanceCard = ({
             return;
           }
 
-          if (available > 0) {
+          if (canApplyPaid) {
             onApply(leave.key);
           }
         }}
@@ -456,7 +457,7 @@ const BalanceCard = ({
 
         {isUnpaidSick
           ? "Apply Unpaid Sick Leave"
-          : available <= 0
+          : !canApplyPaid
             ? "No Leave Available"
             : isFestival
               ? "Apply Festival Leave"
@@ -1931,6 +1932,7 @@ const casualAvailable = Number(
         onApply={
           openApplyModal
         }
+        nextYearFestivalAvailable={Number(nextYearFestivalBalance?.available ?? nextYearFestivalBalance?.remaining ?? 0)}
         unpaidSickPendingDays={
           leave.key === "sick"
             ? unpaidSickSummary.pending

@@ -1,6 +1,7 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -12,13 +13,23 @@ import {
 
 import api from "../../api/axios";
 
+const indiaCalendarDate = () => {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return { year: Number(values.year), month: Number(values.month) - 1, key: `${values.year}-${values.month}-${values.day}` };
+};
+
 const HolidayCalendarModal = ({
   open,
   onClose,
   onChanged,
 }) => {
-  const [calendarMonth, setCalendarMonth] =
-    useState(new Date().getMonth());
+  const [calendar, setCalendar] = useState(() => indiaCalendarDate());
+  const { year, month: calendarMonth } = calendar;
+  const moveMonth = (delta) => setCalendar(previous => {
+    const date = new Date(previous.year, previous.month + delta, 1);
+    return { year: date.getFullYear(), month: date.getMonth() };
+  });
 
   const [holidays, setHolidays] =
     useState([]);
@@ -41,18 +52,19 @@ const HolidayCalendarModal = ({
   const [error, setError] =
     useState("");
 
-  const year = 2026;
-
-  const fetchHolidays = async () => {
+  const holidayRequest = useRef(0);
+  const fetchHolidays = async (requestedYear = year) => {
+    const requestId = ++holidayRequest.current;
     try {
       setLoading(true);
       setError("");
 
       const response =
         await api.get(
-          "/employee-leaves/holidays"
+          "/employee-leaves/holidays", { params: { year: requestedYear } }
         );
 
+      if (requestId !== holidayRequest.current) return;
       const data =
         response.data || {};
 
@@ -96,6 +108,7 @@ const HolidayCalendarModal = ({
         });
       }
     } catch (err) {
+      if (requestId !== holidayRequest.current) return;
       console.error(
         "Holiday calendar load error:",
         err
@@ -106,7 +119,7 @@ const HolidayCalendarModal = ({
           "Failed to load holiday calendar."
       );
     } finally {
-      setLoading(false);
+      if (requestId === holidayRequest.current) setLoading(false);
     }
   };
 
@@ -114,22 +127,15 @@ const HolidayCalendarModal = ({
     if (open) {
       setMessage("");
       setError("");
-      setCalendarMonth(
-        new Date().getMonth()
-      );
-
-      fetchHolidays();
+      setCalendar(indiaCalendarDate());
     }
   }, [open]);
+  useEffect(() => {
+    if (open) fetchHolidays(year);
+    else holidayRequest.current++;
+  }, [open, year]);
 
-  const today = new Date();
-
-  const todayKey =
-    `${today.getFullYear()}-${String(
-      today.getMonth() + 1
-    ).padStart(2, "0")}-${String(
-      today.getDate()
-    ).padStart(2, "0")}`;
+  const todayKey = indiaCalendarDate().key;
 
   const holidaysByDate =
     useMemo(
@@ -175,13 +181,8 @@ const HolidayCalendarModal = ({
   const monthHolidays =
     holidays.filter(
       (holiday) =>
-        Number(
-          holiday.date.slice(
-            5,
-            7
-          )
-        ) ===
-        calendarMonth + 1
+        Number(holiday.date.slice(0, 4)) === year &&
+        Number(holiday.date.slice(5, 7)) === calendarMonth + 1
     );
 
   const toggleHoliday =
@@ -327,18 +328,8 @@ const HolidayCalendarModal = ({
           <button
             type="button"
             style={styles.navBtn}
-            disabled={
-              calendarMonth === 0
-            }
-            onClick={() =>
-              setCalendarMonth(
-                (month) =>
-                  Math.max(
-                    0,
-                    month - 1
-                  )
-              )
-            }
+            disabled={loading || Boolean(savingDate) || (year === 2026 && calendarMonth === 0)}
+            onClick={() => moveMonth(-1)}
           >
             <ChevronLeft
               size={20}
@@ -352,18 +343,8 @@ const HolidayCalendarModal = ({
           <button
             type="button"
             style={styles.navBtn}
-            disabled={
-              calendarMonth === 11
-            }
-            onClick={() =>
-              setCalendarMonth(
-                (month) =>
-                  Math.min(
-                    11,
-                    month + 1
-                  )
-              )
-            }
+            disabled={loading || Boolean(savingDate)}
+            onClick={() => moveMonth(1)}
           >
             <ChevronRight
               size={20}

@@ -32,7 +32,15 @@ function ledger(rows,extra,today,requestedYear, candidate=null){
   const cy=yearOf(today), target=Number(requestedYear);
   if(!Number.isInteger(target)||target>cy+10)throw new Error('Invalid privileged leave year');
   if(target<2026)return {earned:0,used:0,pending:0,available:0,carry_in:0,carry_cap:CAP,future_approved:0,future_pending:0,overcommitted:0,allowed:false};
-  if(!Number.isFinite(Number(extra)))throw new Error('Invalid privileged leave adjustment');
+  // Historical numeric values are treated as legacy 2026 adjustments; production
+  // loads dated yearly totals so a new grant is not incorrectly capped in a past year.
+  const adjustments = new Map();
+  for(const item of (Array.isArray(extra)?extra:[{year:2026,days:extra}])){
+    const year=Number(item.year), days=Number(item.days);
+    if(!Number.isInteger(year)||year<1||year>cy||!Number.isFinite(days))throw new Error('Invalid privileged leave adjustment year or amount');
+    const y=Math.max(2026,year);
+    adjustments.set(y,(adjustments.get(y)||0)+days);
+  }
   const map=new Map();
   for(const r of rows){
     if(!['approved','pending'].includes(r.status)||r.revert_status==='approved')continue;
@@ -45,9 +53,15 @@ function ledger(rows,extra,today,requestedYear, candidate=null){
   const horizon=Math.max(cy,target,advanceNextYear?cy+1:cy,...map.keys());
   if(horizon>cy+10)throw new Error('Future privileged leave exceeds reconciliation horizon');
   function simulate(add=[], through=horizon){
-    let regular=0, grant=Math.max(0,Number(extra)), debt=Math.max(0,-Number(extra)), result=new Map();
+    let regular=0, grant=0, debt=0, result=new Map();
     for(let y=2026;y<=through;y++){
-      regular=Math.min(CAP,regular);const carry=regular;
+      // Strict combined carry ceiling, before fresh accrual or current-year grants.
+      regular=Math.min(CAP,regular);
+      grant=Math.min(Math.max(0,CAP-regular),grant);
+      const carry=regular+grant;
+      const adjustment=adjustments.get(y)||0;
+      grant+=Math.max(0,adjustment);
+      debt+=Math.max(0,-adjustment);
       regular+=accrued(y,today);
       // Outstanding historical commitments cannot disappear at a year boundary.
       let paid=Math.min(regular,debt);regular-=paid;debt-=paid;paid=Math.min(grant,debt);grant-=paid;debt-=paid;
@@ -89,8 +103,16 @@ function ledger(rows,extra,today,requestedYear, candidate=null){
 async function load(db,employeeId,excludeLeaveId,today,year,candidate=null){
  const args=[employeeId,START];if(excludeLeaveId)args.push(excludeLeaveId);
  const [rows]=await db.query(`SELECT leave_id, DATE_FORMAT(start_date,'%Y-%m-%d') AS start_date, DATE_FORMAT(end_date,'%Y-%m-%d') AS end_date, total_days, status, COALESCE(revert_status,'none') AS revert_status FROM leave_applications WHERE employee_id=? AND leave_type='mandatory' AND start_date>=? AND status IN ('approved','pending') AND COALESCE(revert_status,'none')<>'approved' ${excludeLeaveId?'AND leave_id<>?':''}`,args);
- const [grants]=await db.query("SELECT COALESCE(SUM(adjustment_days),0) AS extra_days FROM employee_leave_adjustments WHERE employee_id=? AND leave_type='mandatory'",[employeeId]);
- return ledger(rows,num(grants[0]?.extra_days),today,year,candidate);
+ // Use the same timestamp-column discovery as HR's existing adjustment-history report.
+ const [columns]=await db.query("SHOW COLUMNS FROM employee_leave_adjustments");
+ const names=columns.map(row=>row.Field);
+ const timeColumn=['created_at','adjusted_at'].find(name=>names.includes(name));
+ if(!timeColumn)throw new Error('PL carry-forward requires a dated employee_leave_adjustments table');
+ // TIMESTAMP values are converted from their epoch to India calendar year,
+ // independent of the database session timezone.
+ const adjustmentYear=`YEAR(TIMESTAMPADD(SECOND, UNIX_TIMESTAMP(${timeColumn}) + 19800, '1970-01-01 00:00:00'))`;
+ const [grants]=await db.query(`SELECT ${adjustmentYear} AS adjustment_year, COALESCE(SUM(adjustment_days),0) AS extra_days FROM employee_leave_adjustments WHERE employee_id=? AND leave_type='mandatory' GROUP BY ${adjustmentYear}`,[employeeId]);
+ return ledger(rows,grants.map(row=>({year:row.adjustment_year,days:num(row.extra_days)})),today,year,candidate);
 }
 async function lock(conn,id){const key='valencia:pl:'+Number(id);if(!Number.isSafeInteger(Number(id))||Number(id)<=0)throw new Error('Invalid employee for leave lock');const [r]=await conn.query('SELECT GET_LOCK(?, 10) AS acquired',[key]);if(Number(r[0]?.acquired)!==1)throw new Error('Leave balance is busy. Please retry.');return key;}
 async function unlock(conn,key){if(!key)return;try{const [r]=await conn.query('SELECT RELEASE_LOCK(?) AS released',[key]);if(Number(r[0]?.released)!==1)throw new Error('Leave lock release failed');}catch(e){conn.destroy();throw e;}}
