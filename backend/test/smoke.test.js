@@ -75,7 +75,7 @@ test("unknown route -> JSON 404, malformed JSON -> 400, bad origin -> 403", asyn
   assert.strictEqual(cors.status, 403);
 });
 
-test("every API route except login and leave-review requires auth", () => {
+test("every API route except login requires auth", () => {
   const src = fs.readFileSync(path.join(root, "src/server.js"), "utf8");
   const imports = {};
   for (const m of src.matchAll(
@@ -99,11 +99,13 @@ test("every API route except login and leave-review requires auth", () => {
     }
   }
 
-  // login must be public; leave-review is guarded by its one-time token.
-  assert.deepStrictEqual(open.sort(), [
-    "GET /api/leave-review/:token",
-    "POST /api/auth/login",
-  ]);
+  // Login is public; leave-review now also requires an authenticated reviewer.
+  assert.deepStrictEqual(open.sort(), ["POST /api/auth/login"]);
+});
+
+test("leave-review requires authentication even when a review token is supplied", async () => {
+  const res = await fetch(`${base}/api/leave-review/example-token`);
+  assert.strictEqual(res.status, 401);
 });
 
 test("login is rate limited (429 after 10 attempts)", async () => {

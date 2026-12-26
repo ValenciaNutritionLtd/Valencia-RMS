@@ -137,7 +137,7 @@ function setupApply(reservations = []) {
   const module = {exports:{}};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../src/controllers/employeeleavecontroller.js"),"utf8"), {
     module, exports:module.exports, Date:FixedDate, Intl, console, process, Buffer,
-    require:name=>{if(Object.hasOwn(dependencies,name)) return dependencies[name];throw new Error("Unexpected require: "+name);},
+    require:name=>{if(name==="../utils/leaveaudience")return require("../src/utils/leaveaudience");if(Object.hasOwn(dependencies,name)) return dependencies[name];throw new Error("Unexpected require: "+name);},
   });
   return { apply:module.exports.applyEmployeeLeave, calls };
 }
@@ -197,7 +197,7 @@ test("HR direct leave recording rejects newly recorded half-day PL", async()=>{
   const module={exports:{}};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../src/controllers/hrattendancecontroller.js"),"utf8"),{
     module,exports:module.exports,Date,Intl,console,process,Buffer,
-    require:name=>{if(Object.hasOwn(dependencies,name))return dependencies[name];throw new Error("Unexpected require: "+name);},
+    require:name=>{if(name==="../utils/leaveaudience")return require("../src/utils/leaveaudience");if(Object.hasOwn(dependencies,name))return dependencies[name];throw new Error("Unexpected require: "+name);},
   });
   let status=200,result;
   const res={status(v){status=v;return this;},json(v){result=v;return this;}};

@@ -28,7 +28,7 @@ function setup(initial) {
   };
   const module = {exports:{}};
   const FixedDate=class extends Date {constructor(...args){if(args.length)super(...args);else super('2026-12-24T12:00:00Z');}};
-  const dependencies = {crypto:require('node:crypto'),'../config/db':db,'../utils/privilegedledger':{async lock(){events.push('lock');return 'key';},async unlock(){events.push('unlock');}},'../utils/leaveschedule':schedule,'../utils/emailservice':{},'../utils/leavepolicy':policy};
+  const dependencies = {crypto:require('node:crypto'),'../config/db':db,'../utils/privilegedledger':{async lock(){events.push('lock');return 'key';},async unlock(){events.push('unlock');}},'../utils/leaveschedule':schedule,'../utils/emailservice':{},'../utils/leavepolicy':policy,'../utils/leaveaudience':require('../src/utils/leaveaudience')};
   vm.runInNewContext(source,{module,exports:module.exports,Date:FixedDate,Intl,console,process,Buffer,require:name=>{if(Object.hasOwn(dependencies,name))return dependencies[name];throw Error(name);}});
   async function call(method,body={},query={}) {
     let status=200,data;

@@ -49,6 +49,7 @@ function setup({pendingVisits = [], members = [], extraAttendance = []} = {}) {
       module: mod, exports: mod.exports, console, process, Buffer,
       require: name => {
         if (Object.hasOwn(dependencies,name)) return dependencies[name];
+        if (name === '../utils/leaveaudience') return require('../src/utils/leaveaudience');
         if (name === 'crypto') return require('crypto');
         throw new Error('Unexpected require: ' + name);
       },
