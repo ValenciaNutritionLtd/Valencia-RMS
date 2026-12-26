@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { HOLIDAYS_2027, groupHolidaysByDate } = require("../data/holidays");
 const db = require("../config/db");
 const { getLeaveOverrides, routeLeaveMail, resolveLeaveMail } = require("../utils/leaveaudience");
 const privilegedLedger = require("../utils/privilegedledger");
@@ -156,18 +157,9 @@ const HOLIDAYS_2026 = [
     type: "optional",
   },
 
-  {
-    date: "2027-01-01",
-    name: "New Year's Day",
-    type: "optional",
-  },
-
-  {
-    date: "2027-08-15",
-    name: "Parsi New Year",
-    type: "optional",
-  },
 ];
+
+const HOLIDAYS = groupHolidaysByDate([...HOLIDAYS_2026, ...HOLIDAYS_2027]);
 
 /*
 ========================================================
@@ -1017,7 +1009,7 @@ if (leaveType === "mandatory" && durationType === "half_day") {
         "festival"
       ) {
         selectedHoliday =
-          HOLIDAYS_2026.find(
+          HOLIDAYS.find(
             (holiday) =>
               holiday.date ===
                 startDate &&
@@ -3020,8 +3012,8 @@ const getEmployeeHolidayCalendar = async (req, res) => {
     const selectedCount = [...selectedDates].filter(date => date.startsWith(`${year}-`)).length;
     // Existing application pages request all configured dates so next-year
     // festival leave can still be applied for in December.
-    const source = req.query?.year == null ? HOLIDAYS_2026 :
-      HOLIDAYS_2026.filter(holiday => holiday.date.startsWith(`${year}-`));
+    const source = req.query?.year == null ? HOLIDAYS :
+      HOLIDAYS.filter(holiday => holiday.date.startsWith(`${year}-`));
     return res.json({
       success: true, year,
       max_optional: getAnnualEntitlements(year).festival,
@@ -3046,7 +3038,7 @@ const toggleEmployeeOptionalHoliday = async (req, res) => {
   try {
     const employeeId = req.user.user_id;
     const holidayDate = String(req.body.holiday_date || "").trim();
-    const holiday = HOLIDAYS_2026.find(item => item.date === holidayDate);
+    const holiday = HOLIDAYS.find(item => item.date === holidayDate);
     if (!holiday) return res.status(400).json({ success: false, message: "Invalid holiday." });
     if (holiday.type === "fixed") return res.status(400).json({ success: false, message: "This is already a fixed company holiday." });
     if (holidayDate < getIndiaToday()) return res.status(400).json({ success: false, message: "Past holidays cannot be selected." });
@@ -3062,6 +3054,9 @@ const toggleEmployeeOptionalHoliday = async (req, res) => {
     if (existingRows.length > 0) {
       await connection.query("DELETE FROM employee_optional_holidays WHERE employee_id = ? AND holiday_date = ?", [employeeId, holidayDate]);
       return res.json({ success: true, selected: false, message: "Optional holiday removed." });
+    }
+    if (new Date(`${holidayDate}T00:00:00Z`).getUTCDay() === 0) {
+      return res.status(400).json({ success: false, message: "This festival falls on Sunday, which is already a weekly off." });
     }
     const [countRows] = await connection.query(
       `SELECT COUNT(DISTINCT holiday_date) AS selected_count FROM employee_optional_holidays

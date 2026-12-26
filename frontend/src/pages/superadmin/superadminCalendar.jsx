@@ -18,6 +18,7 @@ import {
 import { useNavigate } from "react-router-dom";
 
 import api from "../../api/axios";
+import { CompanyHolidayLabel, CompanyHolidayDetails, hasCompanyHoliday } from "../../components/CompanyCalendarHoliday";
 import { useIsPhone } from "../../components/ReadMoreText";
 
 /*
@@ -2166,6 +2167,7 @@ const SuperadminCalendar = () => {
                                     calendarDate.number
                                   }
                                 </span>
+                                <CompanyHolidayLabel date={calendarDate.dateString} />
 
                                 {/* phone: one dot per kind of item on this day */}
                                 <span className="superadmin-cal-dots">
@@ -2356,8 +2358,8 @@ const SuperadminCalendar = () => {
               </div>
 
               <div className="superadmin-cal-details-scroll">
-                {selectedEvents.length ===
-                0 ? (
+                <CompanyHolidayDetails date={selectedDate} />
+                {selectedEvents.length === 0 && !hasCompanyHoliday(selectedDate) ? (
                   <div className="superadmin-cal-empty-details">
                     <CalendarDays
                       size={30}

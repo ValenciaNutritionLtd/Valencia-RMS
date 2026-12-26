@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 
 import api from "../../api/axios";
+import { CompanyHolidayLabel, CompanyHolidayDetails, hasCompanyHoliday } from "../../components/CompanyCalendarHoliday";
 import "../../layouts/adminCalendar.css";
 
 
@@ -1220,6 +1221,7 @@ setTimeout(() => {
   <span className="admin-cal-day-number">
     {calendarDate.number}
   </span>
+                                <CompanyHolidayLabel date={calendarDate.dateString} />
 </button>
                             );
                           }
@@ -1355,8 +1357,8 @@ setTimeout(() => {
               </div>
 
               <div className="admin-cal-details-scroll">
-                {selectedEvents.length ===
-                  0 ? (
+                <CompanyHolidayDetails date={selectedDate} />
+                {selectedEvents.length === 0 && !hasCompanyHoliday(selectedDate) ? (
                   <div className="admin-cal-empty-details">
                     <CalendarDays
                       size={30}

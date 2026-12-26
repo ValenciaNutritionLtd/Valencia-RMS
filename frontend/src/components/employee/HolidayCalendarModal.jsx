@@ -592,7 +592,7 @@ const HolidayCalendarModal = ({
                         {holiday.date
                           .split("-")
                           .reverse()
-                          .join("-")}
+                          .join("-")} · {new Date(`${holiday.date}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "long", timeZone: "UTC" })}
                       </strong>
 
                       <div>

@@ -28,7 +28,7 @@ function setup(initial) {
   };
   const module = {exports:{}};
   const FixedDate=class extends Date {constructor(...args){if(args.length)super(...args);else super('2026-12-24T12:00:00Z');}};
-  const dependencies = {crypto:require('node:crypto'),'../config/db':db,'../utils/privilegedledger':{async lock(){events.push('lock');return 'key';},async unlock(){events.push('unlock');}},'../utils/leaveschedule':schedule,'../utils/emailservice':{},'../utils/leavepolicy':policy,'../utils/leaveaudience':require('../src/utils/leaveaudience')};
+  const dependencies = {crypto:require('node:crypto'),'../config/db':db,'../utils/privilegedledger':{async lock(){events.push('lock');return 'key';},async unlock(){events.push('unlock');}},'../utils/leaveschedule':schedule,'../utils/emailservice':{},'../utils/leavepolicy':policy,'../utils/leaveaudience':require('../src/utils/leaveaudience'),'../data/holidays':require('../src/data/holidays')};
   vm.runInNewContext(source,{module,exports:module.exports,Date:FixedDate,Intl,console,process,Buffer,require:name=>{if(Object.hasOwn(dependencies,name))return dependencies[name];throw Error(name);}});
   async function call(method,body={},query={}) {
     let status=200,data;
@@ -81,4 +81,38 @@ test('2027 Festival Leave usage uses January-to-December 2027, not 2026', async(
   const balance=await policy.buildLeaveBalances(db,42,2027);
   assert.equal(balance.festival.total,4);assert.equal(balance.festival.pending,1);assert.equal(balance.festival.available,3);
   assert.ok(calls.some(x=>x.args?.[1]==='festival' && x.args[2]==='2027-01-01' && x.args[3]==='2027-12-31'));
+});
+
+test('2027 calendar includes exactly the approved 21 holiday names and preserves 2026', async()=>{
+  const { HOLIDAYS_2027 } = require('../src/data/holidays');
+  const expected = [["2027-01-01","New Year's Day","optional"],["2027-01-26","Republic Day","fixed"],["2027-05-01","Maharashtra Day","fixed"],["2027-08-15","Independence Day","fixed"],["2027-08-15","Parsi New Year","optional"],["2027-08-25","Krishna Janmashtami","optional"],["2027-08-28","Paryushana Parvarambha","optional"],["2027-09-04","Ganesh Chaturthi","optional"],["2027-09-04","Samvatsari Parva","optional"],["2027-09-14","Anant Chaturdashi / Ganesh Visarjan","optional"],["2027-09-30","Sharad Navratri","optional"],["2027-10-02","Mahatma Gandhi Jayanti","fixed"],["2027-10-09","Dussehra / Vijayadashami","optional"],["2027-10-14","Sharad Purnima","optional"],["2027-10-18","Karva Chauth","optional"],["2027-10-27","Dhanteras","optional"],["2027-10-29","Diwali / Deepavali","optional"],["2027-10-30","Gujarati New Year","optional"],["2027-10-31","Bhai Dooj","optional"],["2027-11-04","Chhath Puja","optional"],["2027-12-25","Christmas Day","optional"]];
+  assert.deepEqual(HOLIDAYS_2027.map(h=>[h.date,h.name,h.type]), expected);
+  const s=setup([]);
+  const next=await s.call('getEmployeeHolidayCalendar',{}, {year:2027});
+  assert.equal(next.data.holidays.length,19);
+  assert.equal(next.data.holidays.filter(h=>h.type==='fixed').length,4);
+  assert.equal(next.data.holidays.find(h=>h.date==='2027-09-04').name,'Ganesh Chaturthi / Samvatsari Parva');
+  assert.equal(next.data.holidays.find(h=>h.date==='2027-08-15').type,'fixed');
+  assert.match(next.data.holidays.find(h=>h.date==='2027-08-15').name,/Parsi New Year/);
+  const previous=await s.call('getEmployeeHolidayCalendar',{}, {year:2026});
+  assert.equal(previous.data.holidays.length,19);
+  assert.equal(previous.data.max_optional,2);
+});
+test('overlapping optional festivals use one selection; Sunday and fixed days cannot be selected',async()=>{
+  const s=setup([]);
+  const r=await s.call('toggleEmployeeOptionalHoliday',{holiday_date:'2027-09-04'});
+  assert.equal(r.status,200);assert.equal(s.rows.length,1);
+  assert.equal(s.rows[0].holiday_name,'Ganesh Chaturthi / Samvatsari Parva');
+  const next=await s.call('getEmployeeHolidayCalendar',{}, {year:2027});
+  assert.equal(next.data.selected_count,1);
+  for(const date of ['2027-08-15','2027-10-31','2027-01-26']) {
+    const blocked=await s.call('toggleEmployeeOptionalHoliday',{holiday_date:date});
+    assert.equal(blocked.status,400);
+  }
+  assert.equal(s.rows.length,1);
+});
+test('general calendar and backend use the same 2027 dates and names', async()=>{
+  const { HOLIDAYS_2027 }=require('../src/data/holidays');
+  const frontend = await import('file://' + path.resolve(__dirname,'../../frontend/src/data/holidays.js'));
+  assert.deepEqual(frontend.HOLIDAYS_2027,HOLIDAYS_2027);
 });
