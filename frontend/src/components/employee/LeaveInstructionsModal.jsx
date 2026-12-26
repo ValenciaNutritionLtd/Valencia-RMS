@@ -39,105 +39,67 @@ const LeaveInstructionsModal = ({
 
         <div style={styles.rules}>
           <div style={styles.rule}>
-            <strong>
-              Casual Leave
-            </strong>
-
-            <span>
-              Apply for today or a future date, for a full day or half day. Casual Leave of 3 or more leave days requires at least 15 calendar days of advance notice.
-            </span>
+            <strong>Casual Leave (CL)</strong>
+            <ul style={styles.list}>
+              <li>Full-day or half-day leave from today onwards.</li>
+              <li>For 3 or more leave days, apply at least 15 days in advance.</li>
+            </ul>
           </div>
 
           <div style={styles.rule}>
-            <strong>
-              Privileged Leave
-            </strong>
-
-            <span>
-              Full-day leave only, from the available earned balance. Apply at least 1 calendar day in advance for 1–2 leave days, and at least 15 calendar days in advance for 3 or more leave days.
-            </span>
+            <strong>Privileged Leave (PL)</strong>
+            <ul style={styles.list}>
+              <li>Full-day leave only, subject to available earned balance.</li>
+              <li>For 1–2 days, apply at least 1 day in advance.</li>
+              <li>For 3 or more leave days, apply at least 15 days in advance.</li>
+            </ul>
           </div>
 
           <div style={styles.rule}>
-            <strong>10-Day Gap After Long Leave</strong>
-            <span>
-              After 3 or more Casual or Privileged Leave days, full-day Casual Leave and Privileged Leave may not be taken for the next 10 calendar days, starting the day after the leave ends. Half-day Casual Leave remains permitted during the gap. Sick, Festival and Unpaid Leave continue under their existing rules.
-              You may apply in advance for leave starting after the gap, subject to the notice rule. Pending and approved applications reserve these dates; rejected or reverted applications do not.
-            </span>
+            <strong>10-Day Gap Rule</strong>
+            <span>After taking 3 or more days of CL or PL:</span>
+            <ul style={styles.list}>
+              <li>Full-day CL and PL are not allowed for the next 10 days, starting the day after the leave ends.</li>
+              <li>Half-day CL, Sick, Festival and Unpaid Leave are allowed under their existing rules.</li>
+              <li>You can apply in advance for dates after the gap, subject to notice rules.</li>
+              <li>Pending and approved applications count. Rejected or reverted applications do not.</li>
+            </ul>
           </div>
 
           <div style={styles.rule}>
-            <strong>
-              Sick Leave
-            </strong>
-
-            <span>
-              Apply as soon as possible.
-              More than one consecutive
-              sick day requires medical
-              proof.
-            </span>
+            <strong>Sick Leave (SL)</strong>
+            <ul style={styles.list}>
+              <li>Apply as soon as possible.</li>
+              <li>Medical proof is required for more than one consecutive sick day.</li>
+              <li>Half-day Sick Leave is allowed only for today.</li>
+            </ul>
           </div>
 
           <div style={styles.rule}>
-            <strong>
-              Half-Day Leave
-            </strong>
-
-            <span>
-              Half-day Casual Leave is allowed from today onwards. Half-day Sick Leave is allowed only for today. Privileged Leave must be taken as a full day.
-            </span>
+            <strong>Festival Leave</strong>
+            <span>Apply from the available festival holidays listed in the Holiday Calendar. Fixed company holidays are automatic.</span>
           </div>
 
           <div style={styles.rule}>
-            <strong>
-              Approval
-            </strong>
-
-            <span>
-              Leave is valid only after
-              approval.
-            </span>
+            <strong>Attendance</strong>
+            <ul style={styles.list}>
+              <li>After 11:00 AM — Late.</li>
+              <li>After 12:00 PM — Half Day.</li>
+            </ul>
           </div>
 
           <div style={styles.rule}>
-            <strong>
-              Holiday Calendar
-            </strong>
-
-            <span>
-              Company holidays follow
-              the official holiday
-              calendar shown on this
-              page.
-            </span>
-          </div>
-
-          <div style={styles.rule}>
-            <strong>
-              Attendance
-            </strong>
-
-            <span>
-              Arrival after 11:00 AM is
-              Late. Arrival after
-              12:00 PM is treated as
-              Half Day.
-            </span>
-          </div>
-
-          <div style={styles.rule}>
-            <strong>
-              Unapproved Absence
-            </strong>
-
-            <span>
-              Absence without approval
-              may be treated as Loss of
-              Pay.
-            </span>
+            <strong>Approval &amp; Absence</strong>
+            <ul style={styles.list}>
+              <li>Leave is valid only after approval.</li>
+              <li>Unapproved absence may result in Loss of Pay (LOP).</li>
+            </ul>
           </div>
         </div>
+
+        <p style={styles.note}>
+          All advance notice periods and the 10-day gap are calculated using calendar days.
+        </p>
 
         <button
           type="button"
@@ -260,6 +222,18 @@ const styles = {
 
     fontSize: "13px",
 
+    lineHeight: 1.5,
+  },
+
+  list: {
+    margin: 0,
+    paddingLeft: "18px",
+  },
+
+  note: {
+    margin: "12px 0 0",
+    fontSize: "12px",
+    color: "#64748b",
     lineHeight: 1.5,
   },
 
