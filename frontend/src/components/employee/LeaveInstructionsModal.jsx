@@ -70,7 +70,7 @@ const LeaveInstructionsModal = ({
             <strong>Sick Leave (SL)</strong>
             <ul style={styles.list}>
               <li>Apply as soon as possible.</li>
-              <li>Medical proof is required for more than one consecutive sick day.</li>
+              <li>Medical proof is required for 3 or more consecutive sick days.</li>
               <li>Half-day Sick Leave is allowed only for today.</li>
             </ul>
           </div>
