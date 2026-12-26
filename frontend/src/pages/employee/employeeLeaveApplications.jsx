@@ -11,6 +11,7 @@ import {
 import LeaveInstructionsModal from "../../components/employee/LeaveInstructionsModal";
 import { leaveScheduleMessage } from "../../utils/leaveSchedule";
 import api from "../../api/axios";
+import useCurrentHolidayYear from "../../utils/useCurrentHolidayYear";
 
 const EMPTY_FORM = {
   subject: "",
@@ -836,6 +837,9 @@ const [revertReason, setRevertReason] =
   useState("");
 
 
+    const currentHolidayYear = useCurrentHolidayYear();
+    const calendarHolidays = holidays.filter(holiday => holiday.date?.startsWith(`${currentHolidayYear}-`));
+
     const POLICY_START_DATE =
       "2026-09-01";
 
@@ -1236,7 +1240,7 @@ const isSelectedUnpaid =
 
     useEffect(() => {
       refreshAll();
-    }, []);
+    }, [currentHolidayYear]);
 
     const resetForm = () => {
       setForm({
@@ -2179,7 +2183,7 @@ const casualAvailable = Number(
                   styles.modalTitle
                 }
               >
-                Holiday Calendar
+                Holiday Calendar {currentHolidayYear}
               </h2>
 
               <p
@@ -2221,7 +2225,7 @@ const casualAvailable = Number(
                       Holidays
                     </h3>
 
-                    {holidays
+                    {calendarHolidays
                       .filter(
                         (holiday) =>
                           holiday.type ===
@@ -2271,7 +2275,7 @@ const casualAvailable = Number(
                       Options
                     </h3>
 
-                    {holidays
+                    {calendarHolidays
                       .filter(
                         (holiday) =>
                           holiday.type ===

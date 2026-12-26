@@ -2997,9 +2997,13 @@ GET /api/employee-leaves/holidays
 const getEmployeeHolidayCalendar = async (req, res) => {
   try {
     const employeeId = req.user.user_id;
-    const year = Number(req.query?.year ?? getIndiaToday().slice(0, 4));
+    const currentYear = Number(getIndiaToday().slice(0, 4));
+    const year = Number(req.query?.year ?? currentYear);
     if (!Number.isInteger(year) || year < 2026 || year > 9999) {
       return res.status(400).json({ success: false, message: "Invalid holiday year." });
+    }
+    if (year < currentYear) {
+      return res.status(400).json({ success: false, message: "This holiday calendar year has closed." });
     }
     // The actual holiday date is authoritative: older 2027 selections may
     // have been incorrectly recorded with holiday_year = 2026.
@@ -3010,10 +3014,11 @@ const getEmployeeHolidayCalendar = async (req, res) => {
     );
     const selectedDates = new Set(selectedRows.map(row => row.holiday_date));
     const selectedCount = [...selectedDates].filter(date => date.startsWith(`${year}-`)).length;
-    // Existing application pages request all configured dates so next-year
-    // festival leave can still be applied for in December.
-    const source = req.query?.year == null ? HOLIDAYS :
-      HOLIDAYS.filter(holiday => holiday.date.startsWith(`${year}-`));
+    // Advance applications can use future holidays, but closed calendar years
+    // must no longer appear in the active holiday list.
+    const source = HOLIDAYS.filter(holiday => req.query?.year == null
+      ? Number(holiday.date.slice(0, 4)) >= currentYear
+      : holiday.date.startsWith(`${year}-`));
     return res.json({
       success: true, year,
       max_optional: getAnnualEntitlements(year).festival,

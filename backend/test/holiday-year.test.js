@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const policy = require('../src/utils/leavepolicy');
 const schedule = require('../src/utils/leaveschedule');
 const source = fs.readFileSync(path.join(__dirname, '../src/controllers/employeeleavecontroller.js'), 'utf8');
-function setup(initial) {
+function setup(initial, now = '2026-12-24T12:00:00Z') {
   const rows = initial.map(row => ({...row}));
   const events = [];
   const db = {
@@ -27,7 +27,7 @@ function setup(initial) {
     async getConnection() {return {query: db.query, release(){events.push('release');}};},
   };
   const module = {exports:{}};
-  const FixedDate=class extends Date {constructor(...args){if(args.length)super(...args);else super('2026-12-24T12:00:00Z');}};
+  const FixedDate=class extends Date {constructor(...args){if(args.length)super(...args);else super(now);}};
   const dependencies = {crypto:require('node:crypto'),'../config/db':db,'../utils/privilegedledger':{async lock(){events.push('lock');return 'key';},async unlock(){events.push('unlock');}},'../utils/leaveschedule':schedule,'../utils/emailservice':{},'../utils/leavepolicy':policy,'../utils/leaveaudience':require('../src/utils/leaveaudience'),'../data/holidays':require('../src/data/holidays')};
   vm.runInNewContext(source,{module,exports:module.exports,Date:FixedDate,Intl,console,process,Buffer,require:name=>{if(Object.hasOwn(dependencies,name))return dependencies[name];throw Error(name);}});
   async function call(method,body={},query={}) {
@@ -115,4 +115,27 @@ test('general calendar and backend use the same 2027 dates and names', async()=>
   const { HOLIDAYS_2027 }=require('../src/data/holidays');
   const frontend = await import('file://' + path.resolve(__dirname,'../../frontend/src/data/holidays.js'));
   assert.deepEqual(frontend.HOLIDAYS_2027,HOLIDAYS_2027);
+});
+
+test('holiday calendar switches exactly at midnight on January 1 in India', async()=>{
+  const history=[{holiday_date:'2026-12-25',holiday_year:2026},{holiday_date:'2027-01-01',holiday_year:2026}];
+  const before=setup(history,'2026-12-31T18:29:59Z');
+  const dec=await before.call('getEmployeeHolidayCalendar');
+  assert.equal(dec.data.year,2026);
+  assert.equal(dec.data.max_optional,2);
+  assert.ok(dec.data.holidays.some(h=>h.date.startsWith('2026-')));
+  assert.ok(dec.data.holidays.some(h=>h.date==='2027-01-01'));
+  const after=setup(history,'2026-12-31T18:30:00Z');
+  const jan=await after.call('getEmployeeHolidayCalendar');
+  assert.equal(jan.data.year,2027);
+  assert.equal(jan.data.max_optional,4);
+  assert.equal(jan.data.selected_count,1);
+  assert.equal(jan.data.holidays.length,19);
+  assert.ok(jan.data.holidays.every(h=>h.date.startsWith('2027-')));
+  assert.equal(jan.data.holidays.find(h=>h.date==='2027-01-01').selected,true);
+  const past=await after.call('getEmployeeHolidayCalendar',{}, {year:2026});
+  assert.equal(past.status,400);
+  assert.match(past.data.message,/closed/);
+  assert.equal(after.rows.length,2);
+  assert.ok(after.events.every(e=>!e.sql || !/DELETE|UPDATE|INSERT/.test(e.sql)));
 });

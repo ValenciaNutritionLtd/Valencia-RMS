@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 
 import api from "../../api/axios";
+import useCurrentHolidayYear from "../../utils/useCurrentHolidayYear";
 
 const indiaCalendarDate = () => {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
@@ -25,11 +26,16 @@ const HolidayCalendarModal = ({
   onChanged,
 }) => {
   const [calendar, setCalendar] = useState(() => indiaCalendarDate());
-  const { year, month: calendarMonth } = calendar;
-  const moveMonth = (delta) => setCalendar(previous => {
-    const date = new Date(previous.year, previous.month + delta, 1);
-    return { year: date.getFullYear(), month: date.getMonth() };
-  });
+  const currentYear = useCurrentHolidayYear();
+  const { year, month: calendarMonth } = calendar.year < currentYear
+    ? indiaCalendarDate()
+    : calendar;
+  const moveMonth = (delta) => {
+    const date = new Date(year, calendarMonth + delta, 1);
+    if (date.getFullYear() >= currentYear) {
+      setCalendar({ year: date.getFullYear(), month: date.getMonth() });
+    }
+  };
 
   const [holidays, setHolidays] =
     useState([]);
@@ -328,7 +334,7 @@ const HolidayCalendarModal = ({
           <button
             type="button"
             style={styles.navBtn}
-            disabled={loading || Boolean(savingDate) || (year === 2026 && calendarMonth === 0)}
+            disabled={loading || Boolean(savingDate) || (year === currentYear && calendarMonth === 0)}
             onClick={() => moveMonth(-1)}
           >
             <ChevronLeft

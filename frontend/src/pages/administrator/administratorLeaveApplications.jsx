@@ -5,6 +5,7 @@ import { CalendarDays, RefreshCw, Send, X } from "lucide-react";
 import LeaveInstructionsModal from "../../components/employee/LeaveInstructionsModal";
 import { leaveScheduleMessage } from "../../utils/leaveSchedule";
 import api from "../../api/axios";
+import useCurrentHolidayYear from "../../utils/useCurrentHolidayYear";
 
 const EMPTY_FORM = {
   subject: "",
@@ -317,6 +318,9 @@ const AdministratorLeaveApplications = () => {
   const [success, setSuccess] = useState("");
   const [showInstructions, setShowInstructions] = useState(false);
   const [showHolidayCalendar, setShowHolidayCalendar] = useState(false);  
+  const currentHolidayYear = useCurrentHolidayYear();
+  const calendarHolidays = holidays.filter(holiday => holiday.date?.startsWith(`${currentHolidayYear}-`));
+
   const POLICY_START_DATE = "2026-09-01";
 
   const minimumLeaveDate =
@@ -575,7 +579,7 @@ return workingDays;
 
   useEffect(() => {
     refreshAll();
-  }, []);
+  }, [currentHolidayYear]);
 
   const resetForm = () => {
     setForm({ ...EMPTY_FORM });
@@ -1080,7 +1084,7 @@ if (isUnpaid && !form.subject.trim()) {
               <X size={20} />
             </button>
 
-            <h2 style={styles.modalTitle}>Holiday Calendar</h2>
+            <h2 style={styles.modalTitle}>Holiday Calendar {currentHolidayYear}</h2>
 
             <p style={styles.modalSubtitle}>
               Fixed company holidays are automatic. Festival holidays can be
@@ -1094,7 +1098,7 @@ if (isUnpaid && !form.subject.trim()) {
                 <div style={styles.holidaySection}>
                   <h3 style={styles.holidaySectionTitle}>Fixed Company Holidays</h3>
 
-                  {holidays
+                  {calendarHolidays
                     .filter((holiday) => holiday.type === "fixed")
                     .map((holiday) => (
                       <div key={holiday.date} style={styles.fixedHolidayRow}>
@@ -1108,7 +1112,7 @@ if (isUnpaid && !form.subject.trim()) {
                 <div style={styles.holidaySection}>
                   <h3 style={styles.holidaySectionTitle}>Festival Holiday Options</h3>
 
-                  {holidays
+                  {calendarHolidays
                     .filter((holiday) => holiday.type === "optional")
                     .map((holiday) => {
                       const date = String(holiday.date || "").slice(0, 10);
