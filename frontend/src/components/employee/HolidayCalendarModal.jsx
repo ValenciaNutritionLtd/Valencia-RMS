@@ -12,12 +12,14 @@ import {
 } from "lucide-react";
 
 import api from "../../api/axios";
-import useCurrentHolidayYear from "../../utils/useCurrentHolidayYear";
+import { useCurrentHolidayDate } from "../../utils/useCurrentHolidayYear";
+import { getIndiaHolidayDate, festivalApplicationYears } from "../../utils/festivalApplication";
+import { HOLIDAYS } from "../../data/holidays";
 
-const indiaCalendarDate = () => {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return { year: Number(values.year), month: Number(values.month) - 1, key: `${values.year}-${values.month}-${values.day}` };
+const defaultCalendar = (today) => {
+  const currentYear = Number(today.slice(0, 4));
+  const year = festivalApplicationYears(HOLIDAYS, currentYear, today).at(-1);
+  return { year, month: year === currentYear ? Number(today.slice(5, 7)) - 1 : 0 };
 };
 
 const HolidayCalendarModal = ({
@@ -25,14 +27,17 @@ const HolidayCalendarModal = ({
   onClose,
   onChanged,
 }) => {
-  const [calendar, setCalendar] = useState(() => indiaCalendarDate());
-  const currentYear = useCurrentHolidayYear();
-  const { year, month: calendarMonth } = calendar.year < currentYear
-    ? indiaCalendarDate()
-    : calendar;
+  const todayKey = useCurrentHolidayDate();
+  const currentYear = Number(todayKey.slice(0, 4));
+  const openYears = festivalApplicationYears(HOLIDAYS, currentYear, todayKey);
+  const latestYear = openYears.at(-1);
+  const [calendar, setCalendar] = useState(() => defaultCalendar(getIndiaHolidayDate()));
+  const { year, month: calendarMonth } = openYears.includes(calendar.year)
+    ? calendar
+    : defaultCalendar(todayKey);
   const moveMonth = (delta) => {
     const date = new Date(year, calendarMonth + delta, 1);
-    if (date.getFullYear() >= currentYear) {
+    if (openYears.includes(date.getFullYear())) {
       setCalendar({ year: date.getFullYear(), month: date.getMonth() });
     }
   };
@@ -133,15 +138,13 @@ const HolidayCalendarModal = ({
     if (open) {
       setMessage("");
       setError("");
-      setCalendar(indiaCalendarDate());
+      setCalendar(defaultCalendar(todayKey));
     }
-  }, [open]);
+  }, [open, todayKey]);
   useEffect(() => {
     if (open) fetchHolidays(year);
     else holidayRequest.current++;
-  }, [open, year]);
-
-  const todayKey = indiaCalendarDate().key;
+  }, [open, year, todayKey]);
 
   const holidaysByDate =
     useMemo(
@@ -349,7 +352,7 @@ const HolidayCalendarModal = ({
           <button
             type="button"
             style={styles.navBtn}
-            disabled={loading || Boolean(savingDate)}
+            disabled={loading || Boolean(savingDate) || (year === latestYear && calendarMonth === 11)}
             onClick={() => moveMonth(1)}
           >
             <ChevronRight

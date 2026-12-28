@@ -11,6 +11,7 @@ import {
 
 import api from "../../api/axios";
 import { CompanyHolidayLabel, CompanyHolidayDetails, hasCompanyHoliday } from "../../components/CompanyCalendarHoliday";
+import { useCurrentHolidayDate } from "../../utils/useCurrentHolidayYear";
 import "../../layouts/adminCalendar.css";
 
 
@@ -103,6 +104,7 @@ const displayTime = (value) => {
 ========================================================= */
 
 const EmployeeCalendar = () => {
+  const currentHolidayDate = useCurrentHolidayDate();
   const now = new Date();
 
   const todayString = localDateString(now);
@@ -1221,7 +1223,7 @@ setTimeout(() => {
   <span className="admin-cal-day-number">
     {calendarDate.number}
   </span>
-                                <CompanyHolidayLabel date={calendarDate.dateString} />
+                                <CompanyHolidayLabel date={calendarDate.dateString} today={currentHolidayDate} />
 </button>
                             );
                           }
@@ -1357,8 +1359,8 @@ setTimeout(() => {
               </div>
 
               <div className="admin-cal-details-scroll">
-                <CompanyHolidayDetails date={selectedDate} />
-                {selectedEvents.length === 0 && !hasCompanyHoliday(selectedDate) ? (
+                <CompanyHolidayDetails date={selectedDate} today={currentHolidayDate} />
+                {selectedEvents.length === 0 && !hasCompanyHoliday(selectedDate, currentHolidayDate) ? (
                   <div className="admin-cal-empty-details">
                     <CalendarDays
                       size={30}

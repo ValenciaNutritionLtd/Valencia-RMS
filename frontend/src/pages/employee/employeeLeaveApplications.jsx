@@ -2,6 +2,7 @@ import { getEffectiveLeaveStatus } from "../../utils/effectiveLeaveStatus";
 import { useEffect, useMemo, useState } from "react";
 import {
   CalendarDays,
+  ChevronDown,
   RefreshCw,
   RotateCcw,
   Send,
@@ -11,7 +12,8 @@ import {
 import LeaveInstructionsModal from "../../components/employee/LeaveInstructionsModal";
 import { leaveScheduleMessage } from "../../utils/leaveSchedule";
 import api from "../../api/axios";
-import useCurrentHolidayYear from "../../utils/useCurrentHolidayYear";
+import { useCurrentHolidayDate } from "../../utils/useCurrentHolidayYear";
+import { festivalApplicationYears, festivalAvailableForYear, eligibleFestivalDates, nextHolidayDate } from "../../utils/festivalApplication";
 
 const EMPTY_FORM = {
   subject: "",
@@ -230,6 +232,7 @@ const BalanceCard = ({
   balance,
   onApply,
   nextYearFestivalAvailable = 0,
+  festivalCurrentYear,
   unpaidSickPendingDays = 0,
   unpaidSickApprovedDays = 0,
 }) => {
@@ -382,6 +385,7 @@ const BalanceCard = ({
             Fixed company holidays are
             separate
           </span>
+          {nextYearFestivalAvailable > 0 && <span>{festivalCurrentYear + 1} advance: {formatDays(nextYearFestivalAvailable)} day(s) available</span>}
         </div>
       )}
 
@@ -783,7 +787,8 @@ const EmployeeLeaveApplications =
     const [holidays, setHolidays] =
       useState([]);
 
-    const [nextYearFestivalBalance, setNextYearFestivalBalance] = useState(null);
+    const [festivalBalancesByYear, setFestivalBalancesByYear] = useState({});
+    const [requestedFestivalYear, setRequestedFestivalYear] = useState(null);
 
     const [
       historyFilter,
@@ -837,8 +842,16 @@ const [revertReason, setRevertReason] =
   useState("");
 
 
-    const currentHolidayYear = useCurrentHolidayYear();
-    const calendarHolidays = holidays.filter(holiday => holiday.date?.startsWith(`${currentHolidayYear}-`));
+    const currentHolidayDate = useCurrentHolidayDate();
+    const currentHolidayYear = Number(currentHolidayDate.slice(0, 4));
+    const [requestedCalendarYear, setRequestedCalendarYear] = useState(null);
+    const festivalYears = festivalApplicationYears(holidays, currentHolidayYear, currentHolidayDate);
+    const defaultFestivalYear = festivalYears.at(-1);
+    const festivalYear = festivalYears.includes(requestedFestivalYear) ? requestedFestivalYear : defaultFestivalYear;
+    const calendarYear = festivalYears.includes(requestedCalendarYear) ? requestedCalendarYear : defaultFestivalYear;
+    const festivalAvailable = festivalAvailableForYear(festivalBalancesByYear, festivalYear);
+    const festivalMinimumDate = nextHolidayDate(currentHolidayDate);
+    const calendarHolidays = holidays.filter(holiday => holiday.date?.startsWith(`${calendarYear}-`));
 
     const POLICY_START_DATE =
       "2026-09-01";
@@ -849,7 +862,7 @@ const [revertReason, setRevertReason] =
         ? getTomorrowDate()
         : POLICY_START_DATE;
 
-    const selectedMinimumLeaveDate =
+    const selectedMinimumLeaveDate = selectedLeaveType === "festival" ? festivalMinimumDate :
       selectedLeaveType === "sick" ||
       selectedLeaveType === "unpaid_sick" ||
       selectedLeaveType === "casual" ||
@@ -990,82 +1003,16 @@ return workingDays;
         [applications]
       );
 
-    const eligibleFestivalHolidays =
-      useMemo(
-        () =>
-          holidays
-            .filter((holiday) => {
-              const date = String(
-                holiday.date || ""
-              ).slice(0, 10);
+    const eligibleFestivalHolidays = useMemo(
+      () => eligibleFestivalDates(holidays, festivalYear, festivalMinimumDate, blockedFestivalDates, festivalAvailable),
+      [holidays, festivalYear, festivalMinimumDate, blockedFestivalDates, festivalAvailable]
+    );
 
-              if (
-                !date ||
-                holiday.type !==
-                "optional"
-              ) {
-                return false;
-              }
+    const selectedFestival = eligibleFestivalHolidays.find(holiday => holiday.date === form.start_date) || null;
 
-              if (
-                date <
-                minimumLeaveDate
-              ) {
-                return false;
-              }
-
-              if (
-                blockedFestivalDates.has(
-                  date
-                )
-              ) {
-                return false;
-              }
-
-              if (new Date(`${date}T00:00:00`).getDay() === 0) return false;
-
-              return true;
-            })
-            .sort((a, b) =>
-              String(
-                a.date || ""
-              ).localeCompare(
-                String(b.date || "")
-              )
-            ),
-        [
-          holidays,
-          minimumLeaveDate,
-          blockedFestivalDates,
-        ]
-      );
-
-    const selectedFestival =
-      useMemo(
-        () =>
-          holidays.find(
-            (holiday) =>
-              holiday.type ===
-              "optional" &&
-              String(
-                holiday.date || ""
-              ).slice(0, 10) ===
-              form.start_date
-          ) || null,
-        [
-          holidays,
-          form.start_date,
-        ]
-      );
-
-    const selectedBalance = selectedLeaveType === "festival" &&
-      form.start_date.slice(0, 4) === String(new Date().getFullYear() + 1)
-        ? nextYearFestivalBalance
-        : balances[selectedLeaveType];
-
-    const selectedAvailable = selectedLeaveType
-      ? Number(selectedBalance?.available ?? selectedBalance?.remaining ?? 0)
-      : 0;
+    const selectedAvailable = selectedLeaveType === "festival"
+      ? festivalAvailable
+      : selectedLeaveType ? Number(balances[selectedLeaveType]?.available ?? balances[selectedLeaveType]?.remaining ?? 0) : 0;
 
         const isSelectedUnpaidSick =
   selectedLeaveType ===
@@ -1142,19 +1089,22 @@ const isSelectedUnpaid =
 
           const response =
             await api.get(
-              "/employee-leaves/summary"
+              "/employee-leaves/summary", { params: { year: currentHolidayYear } }
             );
 
+          setFestivalBalancesByYear(previous => ({ ...previous, [currentHolidayYear]: response.data?.balances?.festival || null }));
           let nextYearData = {};
           try {
             const nextYearResponse = await api.get("/employee-leaves/summary", {
-              params: { year: new Date().getFullYear() + 1 },
+              params: { year: currentHolidayYear + 1 },
             });
             nextYearData = nextYearResponse.data || {};
-            setNextYearFestivalBalance(nextYearData.balances?.festival || null);
+            setFestivalBalancesByYear(previous => ({ ...previous,
+              [currentHolidayYear + 1]: nextYearData.balances?.festival || null,
+            }));
           } catch (futureError) {
             console.error("Next-year leave summary unavailable:", futureError);
-            setNextYearFestivalBalance(null);
+            setFestivalBalancesByYear(previous => ({ ...previous, [currentHolidayYear + 1]: null }));
           }
 
           if (
@@ -1240,7 +1190,7 @@ const isSelectedUnpaid =
 
     useEffect(() => {
       refreshAll();
-    }, [currentHolidayYear]);
+    }, [currentHolidayDate]);
 
     const resetForm = () => {
       setForm({
@@ -1251,6 +1201,7 @@ const isSelectedUnpaid =
     const openApplyModal = (
   leaveType
 ) => {
+  setRequestedFestivalYear(null);
   setSelectedLeaveType(
     leaveType
   );
@@ -1936,7 +1887,8 @@ const casualAvailable = Number(
         onApply={
           openApplyModal
         }
-        nextYearFestivalAvailable={Number(nextYearFestivalBalance?.available ?? nextYearFestivalBalance?.remaining ?? 0)}
+        nextYearFestivalAvailable={festivalYears.includes(currentHolidayYear + 1) ? festivalAvailableForYear(festivalBalancesByYear, currentHolidayYear + 1) : 0}
+        festivalCurrentYear={currentHolidayYear}
         unpaidSickPendingDays={
           leave.key === "sick"
             ? unpaidSickSummary.pending
@@ -2183,8 +2135,16 @@ const casualAvailable = Number(
                   styles.modalTitle
                 }
               >
-                Holiday Calendar {currentHolidayYear}
+                Holiday Calendar {calendarYear}
               </h2>
+              {festivalYears.length > 1 && (
+                <label style={styles.field}>
+                  <span>Holiday calendar year</span>
+                  <select style={styles.input} value={calendarYear} onChange={event => setRequestedCalendarYear(Number(event.target.value))}>
+                    {festivalYears.map(year => <option key={year} value={year}>{year}</option>)}
+                  </select>
+                </label>
+              )}
 
               <p
                 style={
@@ -2436,8 +2396,7 @@ const casualAvailable = Number(
   </>
 ) : (
                   <>
-                    Currently
-                    available:{" "}
+                    {selectedLeaveType === "festival" ? `${festivalYear} available:` : "Currently available:"}{" "}
                     <strong>
                       {formatDays(
                         selectedAvailable
@@ -2465,6 +2424,17 @@ const casualAvailable = Number(
               {selectedLeaveType ===
                 "festival" ? (
                 <>
+                  {festivalYears.length > 1 && (
+                    <label style={styles.field}>
+                      <span>Festival leave year</span>
+                      <select style={styles.input} value={festivalYear} onChange={event => {
+                        setRequestedFestivalYear(Number(event.target.value));
+                        handleFestivalChange("");
+                      }}>
+                        {festivalYears.map(year => <option key={year} value={year}>{year}{year > currentHolidayYear ? " — Advance application" : ""}</option>)}
+                      </select>
+                    </label>
+                  )}
                   <label style={styles.field}>
                     <span>
                       Festival Holiday
@@ -2506,7 +2476,7 @@ const casualAvailable = Number(
                                 : "rotate(0deg)",
                           }}
                         >
-                          â–¼
+                          <ChevronDown size={16} />
                         </span>
                       </button>
 
@@ -2583,11 +2553,7 @@ const casualAvailable = Number(
                           styles.festivalInfo
                         }
                       >
-                        No eligible
-                        festival
-                        holidays are
-                        currently
-                        available.
+                        No eligible festival holidays for {festivalYear}.{festivalYears.length > 1 && festivalYear === currentHolidayYear ? ` Choose ${currentHolidayYear + 1} for advance applications.` : ""}
                       </div>
                     )}
 
@@ -3107,7 +3073,7 @@ form.start_date === getTodayDate()
                   type="button"
                   style={
                     submitting ||
-                      leaveRuleMessage
+                      leaveRuleMessage || (selectedLeaveType === "festival" && !selectedFestival)
                       ? styles.disabledSubmitBtn
                       : styles.submitBtn
                   }
@@ -3118,7 +3084,7 @@ form.start_date === getTodayDate()
                     submitting ||
                     Boolean(
                       leaveRuleMessage
-                    )
+                    ) || (selectedLeaveType === "festival" && !selectedFestival)
                   }
                 >
                   <Send size={18} />

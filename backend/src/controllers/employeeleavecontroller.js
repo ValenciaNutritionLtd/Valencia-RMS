@@ -1,5 +1,5 @@
 const crypto = require("crypto");
-const { HOLIDAYS_2027, groupHolidaysByDate } = require("../data/holidays");
+const { HOLIDAYS_2027, groupHolidaysByDate, isHolidayYearOpen } = require("../data/holidays");
 const db = require("../config/db");
 const { getLeaveOverrides, routeLeaveMail, resolveLeaveMail } = require("../utils/leaveaudience");
 const privilegedLedger = require("../utils/privilegedledger");
@@ -1030,6 +1030,11 @@ if (leaveType === "mandatory" && durationType === "half_day") {
 
         const today =
           getIndiaToday();
+
+        const festivalYear = Number(startDate.slice(0, 4));
+        if (festivalYear > Number(today.slice(0, 4)) && !isHolidayYearOpen(festivalYear, today)) {
+          return res.status(400).json({ success: false, message: "Next year's festival leave opens on December 31." });
+        }
 
         if (
           !hrManagedApplication &&
@@ -2997,13 +3002,17 @@ GET /api/employee-leaves/holidays
 const getEmployeeHolidayCalendar = async (req, res) => {
   try {
     const employeeId = req.user.user_id;
-    const currentYear = Number(getIndiaToday().slice(0, 4));
+    const today = getIndiaToday();
+    const currentYear = Number(today.slice(0, 4));
     const year = Number(req.query?.year ?? currentYear);
     if (!Number.isInteger(year) || year < 2026 || year > 9999) {
       return res.status(400).json({ success: false, message: "Invalid holiday year." });
     }
     if (year < currentYear) {
       return res.status(400).json({ success: false, message: "This holiday calendar year has closed." });
+    }
+    if (!isHolidayYearOpen(year, today)) {
+      return res.status(400).json({ success: false, message: "Next year's holiday calendar opens on December 31." });
     }
     // The actual holiday date is authoritative: older 2027 selections may
     // have been incorrectly recorded with holiday_year = 2026.
@@ -3014,10 +3023,9 @@ const getEmployeeHolidayCalendar = async (req, res) => {
     );
     const selectedDates = new Set(selectedRows.map(row => row.holiday_date));
     const selectedCount = [...selectedDates].filter(date => date.startsWith(`${year}-`)).length;
-    // Advance applications can use future holidays, but closed calendar years
-    // must no longer appear in the active holiday list.
+    // Keep December 31 advance dates separate from the current year's balance.
     const source = HOLIDAYS.filter(holiday => req.query?.year == null
-      ? Number(holiday.date.slice(0, 4)) >= currentYear
+      ? isHolidayYearOpen(Number(holiday.date.slice(0, 4)), today)
       : holiday.date.startsWith(`${year}-`));
     return res.json({
       success: true, year,
@@ -3048,6 +3056,9 @@ const toggleEmployeeOptionalHoliday = async (req, res) => {
     if (holiday.type === "fixed") return res.status(400).json({ success: false, message: "This is already a fixed company holiday." });
     if (holidayDate < getIndiaToday()) return res.status(400).json({ success: false, message: "Past holidays cannot be selected." });
     const holidayYear = Number(holidayDate.slice(0, 4));
+    if (!isHolidayYearOpen(holidayYear, getIndiaToday())) {
+      return res.status(400).json({ success: false, message: "Next year's holiday calendar opens on December 31." });
+    }
     const maxOptional = getAnnualEntitlements(holidayYear).festival;
     // Serialize count and insert for the same employee, including retries.
     connection = await db.getConnection();

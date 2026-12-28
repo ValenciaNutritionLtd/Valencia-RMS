@@ -1,16 +1,12 @@
 import { useEffect, useState } from "react";
 
-// The holiday year follows India time, regardless of the browser timezone.
-const yearFormatter = new Intl.DateTimeFormat("en-IN", {
-  timeZone: "Asia/Kolkata",
-  year: "numeric",
-});
-const getYear = () => Number(yearFormatter.format(new Date()));
+import { getIndiaHolidayDate } from "./festivalApplication";
 
-export default function useCurrentHolidayYear() {
-  const [year, setYear] = useState(getYear);
+// Re-render on IST date changes, including the December 31 release.
+export function useCurrentHolidayDate() {
+  const [date, setDate] = useState(getIndiaHolidayDate);
   useEffect(() => {
-    const refresh = () => setYear(getYear());
+    const refresh = () => setDate(getIndiaHolidayDate());
     refresh();
     const interval = window.setInterval(refresh, 1000);
     window.addEventListener("focus", refresh);
@@ -21,5 +17,9 @@ export default function useCurrentHolidayYear() {
       document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
-  return year;
+  return date;
+}
+
+export default function useCurrentHolidayYear() {
+  return Number(useCurrentHolidayDate().slice(0, 4));
 }

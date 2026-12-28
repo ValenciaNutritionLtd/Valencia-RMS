@@ -9,10 +9,19 @@ const MAX_FESTIVAL_LEAVES = 4;
 
 const HOLIDAYS_2027 = [
   { date: "2027-01-01", name: "New Year's Day", type: "optional" },
+  { date: "2027-01-15", name: "Makar Sankranti", type: "optional" },
   { date: "2027-01-26", name: "Republic Day", type: "fixed" },
+  { date: "2027-03-06", name: "Maha Shivaratri", type: "optional" },
+  { date: "2027-03-10", name: "Ramzan Eid", type: "optional" },
+  { date: "2027-03-22", name: "Holi", type: "optional" },
+  { date: "2027-03-26", name: "Good Friday", type: "optional" },
+  { date: "2027-04-07", name: "Gudi Padwa", type: "optional" },
   { date: "2027-05-01", name: "Maharashtra Day", type: "fixed" },
+  { date: "2027-05-17", name: "Bakri Eid", type: "optional" },
+  { date: "2027-06-16", name: "Muharram", type: "optional" },
   { date: "2027-08-15", name: "Independence Day", type: "fixed" },
   { date: "2027-08-15", name: "Parsi New Year", type: "optional" },
+  { date: "2027-08-17", name: "Raksha Bandhan", type: "optional" },
   { date: "2027-08-25", name: "Krishna Janmashtami", type: "optional" },
   { date: "2027-08-28", name: "Paryushana Parvarambha", type: "optional" },
   { date: "2027-09-04", name: "Ganesh Chaturthi", type: "optional" },
@@ -30,6 +39,12 @@ const HOLIDAYS_2027 = [
   { date: "2027-11-04", name: "Chhath Puja", type: "optional" },
   { date: "2027-12-25", name: "Christmas Day", type: "optional" },
 ];
+
+// Release next year's calendar on December 31 in India.
+const isHolidayYearOpen = (year, today) => {
+  const currentYear = Number(today.slice(0, 4));
+  return year === currentYear || (year === currentYear + 1 && today.endsWith("-12-31"));
+};
 
 // One selectable day per date; fixed holidays take precedence over optional ones.
 const groupHolidaysByDate = (holidays) => {
@@ -164,6 +179,7 @@ const getMaxFestivalLeavesForYear =
 
 module.exports = {
   HOLIDAYS_2027,
+  isHolidayYearOpen,
   groupHolidaysByDate,
   HOLIDAY_YEAR,
   MAX_FESTIVAL_LEAVES,
