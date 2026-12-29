@@ -1,14 +1,14 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
+const repoName = process.env.GITHUB_REPOSITORY?.split("/")[1];
+
 export default defineConfig({
   plugins: [react()],
 
-  // GitHub Pages needs the repository path.
-  // Hostinger root domain needs "/".
   base:
-    process.env.GITHUB_ACTIONS === "true"
-      ? "/Valencia_RMS/"
+    process.env.GITHUB_ACTIONS === "true" && repoName
+      ? `/${repoName}/`
       : "/",
 
   server: {
