@@ -18,7 +18,8 @@ const leaves = [
   {leave_id: 4, employee_id: 102, leave_type: 'casual', start_date: '2026-11-16', end_date: '2026-11-16', duration_type: 'full_day', status: 'approved', revert_status: 'approved'},
 ];
 const rules = [{id: 1, employee_id: 101, rule_type: 'wfh', attendance_mode: 'present_wfh', start_date: '2026-11-21', end_date: '2026-11-21', weekdays_mask: 64, reason: 'WFH'}];
-function setup({pendingVisits = [], members = [], extraAttendance = []} = {}) {
+function setup({pendingVisits = [], members = [], extraAttendance = [], extraLeaves = [], now = null} = {}) {
+  const allLeaves = [...leaves, ...extraLeaves];
   const actual = [...attendance, ...extraAttendance];
   const db = { async query(sql, args = []) {
     const q = sql.replace(/\s+/g, ' ').trim();
@@ -32,9 +33,9 @@ function setup({pendingVisits = [], members = [], extraAttendance = []} = {}) {
     if (q.includes('FROM attendance a') || (q.includes('FROM attendance') && q.includes('employee_id IN'))) return [scoped(actual)];
     if (q.includes('FROM leave_applications la') && q.includes("LOWER(TRIM(la.status)) = 'approved'")) {
       assert.match(q, /COALESCE\(la\.revert_status, 'none'\) <> 'approved'/);
-      return [scoped(leaves).filter(l => l.revert_status !== 'approved')];
+      return [scoped(allLeaves).filter(l => l.revert_status !== 'approved')];
     }
-    if (q.includes('FROM leave_applications la')) return [scoped(leaves)];
+    if (q.includes('FROM leave_applications la')) return [scoped(allLeaves)];
     if (q.includes('FROM hr_employee_attendance_rules')) return [scoped(rules)];
     if (q.includes('FROM employee_field_visits fv') && q.includes("WHERE LOWER(fv.status) = 'approved'")) return [[]];
     if (q.includes('FROM employee_field_visits fv')) return [[]];
@@ -47,6 +48,7 @@ function setup({pendingVisits = [], members = [], extraAttendance = []} = {}) {
     const mod = {exports:{}};
     vm.runInNewContext(fs.readFileSync(path.join(root, 'src/controllers', filename), 'utf8'), {
       module: mod, exports: mod.exports, console, process, Buffer,
+      ...(now ? {Date: class extends Date { constructor(...args) { super(...(args.length ? args : [now])); } }} : {}),
       require: name => {
         if (Object.hasOwn(dependencies,name)) return dependencies[name];
         if (name === '../utils/leaveaudience') return require('../src/utils/leaveaudience');
@@ -57,7 +59,7 @@ function setup({pendingVisits = [], members = [], extraAttendance = []} = {}) {
     return mod.exports;
   };
   const hr = load('hrattendancecontroller.js', {
-    '../config/db':db, 'csv-parse/sync':{}, xlsx:{}, '../utils/leavepolicy':{}, '../utils/privilegedledger':require('../src/utils/privilegedledger'), './employeeleavecontroller':{}, '../utils/hrattendanceaccess':{}, '../utils/hrrequestlists':require('../src/utils/hrrequestlists'), '../utils/leaveschedule':require('../src/utils/leaveschedule'),
+    '../config/db':db, 'csv-parse/sync':{}, xlsx:{}, '../utils/leavepolicy':{}, '../utils/privilegedledger':require('../src/utils/privilegedledger'), './employeeleavecontroller':{}, '../utils/hrattendanceaccess':{}, '../utils/hrrequestlists':require('../src/utils/hrrequestlists'), '../utils/leaveschedule':require('../src/utils/leaveschedule'), '../utils/halfdaypunch':require('../src/utils/halfdaypunch'),
   });
   const controller = load('adminattendancecontroller.js', {'../config/db':db,'../utils/emailservice':{},'./hrattendancecontroller':hr});
   return {controller,hr};
@@ -102,4 +104,21 @@ test('Admin monthly totals recognize specific leave labels',()=>{
   const context={};vm.runInNewContext(source.slice(start,end)+'\nthis.monthlyAttendance=monthlyAttendance;',context);
   const rows=[{attendance_date:'2026-11-16',status:'Casual Leave'},{attendance_date:'2026-11-17',status:'Privileged Leave'},{attendance_date:'2026-11-18',status:'Half Day Leave'},{attendance_date:'2026-11-19',status:'Sick Leave'},{attendance_date:'2026-11-21',status:'Present'},{attendance_date:'2026-10-31',status:'Absent'}];
   const result=context.monthlyAttendance({records:rows},'2026-11');assert.equal(result.leave,4);assert.equal(result.present,1);assert.equal(result.absent,0);assert.equal(result.total,5);
+});
+
+test('HR flags missing required working half without changing approved leave status',async()=>{
+  const extraLeaves=[
+    {leave_id:5,employee_id:102,leave_type:'casual',start_date:'2026-11-17',end_date:'2026-11-17',duration_type:'half_day',half_day_session:'first_half',status:'approved'},
+    {leave_id:6,employee_id:102,leave_type:'sick',start_date:'2026-11-18',end_date:'2026-11-18',duration_type:'half_day',half_day_session:'second_half',status:'approved'},
+  ];
+  const {hr}=setup({extraLeaves,now:'2026-11-24T12:00:00Z'});
+  const rows=await hr.getScopedHrAttendanceRecords([employee],'2026-11-17','2026-11-18');
+  assert.equal(rows.length,2);
+  for(const [date,half] of [['2026-11-17','Second Half'],['2026-11-18','First Half']]){
+    const row=rows.find(r=>r.attendance_date===date);
+    assert.equal(row.final_status,'Half Day Leave');
+    assert.equal(row.half_day_punch_warning,'No punch data found – '+half);
+    assert.equal(row.needs_attention,true);
+    assert.equal(row.is_late,false);
+  }
 });

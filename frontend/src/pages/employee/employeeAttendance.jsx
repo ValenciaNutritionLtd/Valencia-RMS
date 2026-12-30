@@ -794,32 +794,11 @@ const getDateOnly = (dateValue) => {
   if (value.includes("T")) return value.split("T")[0];
   return value.slice(0, 10);
 };
-const getCurrentWeekRange = () => {
-  const today = new Date();
-  const day = today.getDay();
-  const mondayOffset = day === 0 ? -6 : 1 - day;
-  const monday = new Date(today);
-  monday.setDate(today.getDate() + mondayOffset);
-  const saturday = new Date(monday);
-  saturday.setDate(monday.getDate() + 5);
-  const toDateString = (date) => {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const dayValue = String(date.getDate()).padStart(2, "0");
-    return `${year}-${month}-${dayValue}`;
-  };
-  return {
-    start: toDateString(monday),
-    end: toDateString(saturday),
-  };
-};
-const isCurrentMonth = (dateValue) => {
-  const dateString = getDateOnly(dateValue);
-  if (!dateString) return false;
-  const today = new Date();
-  const currentMonth = String(today.getMonth() + 1).padStart(2, "0");
-  const currentYear = String(today.getFullYear());
-  return dateString.startsWith(`${currentYear}-${currentMonth}`);
+const currentAttendanceMonth = () => {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit",
+  }).formatToParts(new Date()).map(part => [part.type, part.value]));
+  return parts.year + "-" + parts.month;
 };
 const EmployeeAttendance = ({
   mode = "attendance",
@@ -836,8 +815,8 @@ const EmployeeAttendance = ({
   });
   const [visitorSearch, setVisitorSearch] = useState("");
   const [attendance, setAttendance] = useState([]);
-  const [activeRange, setActiveRange] = useState("week");
-  const [attendanceMonth,setAttendanceMonth] = useState("");
+  const [activeRange, setActiveRange] = useState("month");
+  const [attendanceMonth,setAttendanceMonth] = useState(currentAttendanceMonth);
   const [statusFilter, setStatusFilter] = useState("all");
   const [searchText, setSearchText] = useState("");
   const [loading, setLoading] = useState(false);
@@ -1056,19 +1035,16 @@ const EmployeeAttendance = ({
     fetchAttendance();
     fetchFieldVisits();
   }, []);
-  const attendanceMonths = useMemo(()=>[...new Set(attendance.map(r=>getDateOnly(r.attendance_date||r.date).slice(0,7)).filter(m=>/^\d{4}-\d{2}$/.test(m)))].sort().reverse(),[attendance]);
+  const thisMonth = currentAttendanceMonth();
+  const attendanceMonths = useMemo(()=>[...new Set([thisMonth, ...attendance.map(r=>getDateOnly(r.attendance_date||r.date).slice(0,7)).filter(m=>/^\d{4}-\d{2}$/.test(m))])].sort().reverse(),[attendance,thisMonth]);
   useEffect(()=>{if(attendanceMonths.length&&!attendanceMonths.includes(attendanceMonth))setAttendanceMonth(attendanceMonths[0]);},[attendanceMonths,attendanceMonth]);
   const filteredAttendance = useMemo(() => {
     const query = searchText.trim().toLowerCase();
-    const weekRange = getCurrentWeekRange();
     return attendance.filter((row) => {
       const rowDate = getDateOnly(row.attendance_date || row.date);
       const matchesRange =
         activeRange === "all" ||
-        (activeRange === "month" && rowDate.startsWith(attendanceMonth)) ||
-        (activeRange === "week" &&
-          rowDate >= weekRange.start &&
-          rowDate <= weekRange.end);
+        (activeRange === "month" && rowDate.startsWith(attendanceMonth));
       const rowStatus = normalizeStatus(row.status || row.attendance_status);
      const matchesStatus =
   statusFilter === "all" ||
@@ -1309,19 +1285,9 @@ const EmployeeAttendance = ({
               type="button"
               style={{
                 ...styles.tabBtn,
-                ...(activeRange === "week" ? styles.activeTabBtn : {}),
+                ...(activeRange === "month" && attendanceMonth === thisMonth ? styles.activeTabBtn : {}),
               }}
-              onClick={() => setActiveRange("week")}
-            >
-              This Week
-            </button>
-            <button
-              type="button"
-              style={{
-                ...styles.tabBtn,
-                ...(activeRange === "month" ? styles.activeTabBtn : {}),
-              }}
-              onClick={() => setActiveRange("month")}
+              onClick={() => { setAttendanceMonth(thisMonth); setActiveRange("month"); }}
             >
               This Month
             </button>
@@ -1335,8 +1301,8 @@ const EmployeeAttendance = ({
             >
               All Records
             </button>
-            <select aria-label="Attendance month" value={attendanceMonth} disabled={!attendanceMonths.length} onChange={e=>{setAttendanceMonth(e.target.value);setActiveRange("month");}} style={{height:48,minWidth:174,borderRadius:12,border:"1px solid #cbd5e1",background:"white",padding:"0 12px",fontWeight:700}}>
-              {!attendanceMonths.length&&<option value="">No months</option>}
+            <select aria-label="Attendance month" value={activeRange === "month" ? attendanceMonth : ""} disabled={!attendanceMonths.length} onChange={e=>{setAttendanceMonth(e.target.value);setActiveRange("month");}} style={{height:48,minWidth:174,borderRadius:12,border:"1px solid #cbd5e1",background:"white",padding:"0 12px",fontWeight:700}}>
+              <option value="" disabled>{attendanceMonths.length ? "Select month" : "No months"}</option>
               {attendanceMonths.map(m=><option key={m} value={m}>{new Date(`${m}-01T12:00:00`).toLocaleDateString("en-IN",{month:"long",year:"numeric"})}</option>)}
             </select>
           </div>

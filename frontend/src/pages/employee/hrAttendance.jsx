@@ -1986,9 +1986,16 @@ await fetchEmployeeSummary({
 
                   <span>{leaveVisit(record)}</span>
 
-                  <span className="ellipsis" title={recordRemark(record)}>
-                    {recordRemark(record)}
-                  </span>
+                  <div style={{ minWidth: 0 }}>
+                    <span className="ellipsis" title={recordRemark(record)} style={{ display: "block" }}>
+                      {recordRemark(record)}
+                    </span>
+                    {record.half_day_punch_warning && (
+                      <small style={{ display: "block", color: "#b45309", whiteSpace: "normal", lineHeight: 1.4 }}>
+                        {record.half_day_punch_warning}
+                      </small>
+                    )}
+                  </div>
 
                   <span>{record.approved_by_name || "-"}</span>
                 </div>
@@ -3519,7 +3526,7 @@ await fetchEmployeeSummary({
                   : "",
 
                 record.needs_attention
-                  ? record.late_mark_reason ||
+                  ? record.half_day_punch_warning || record.late_mark_reason ||
                     "Needs Attention"
                   : "",
               ]
@@ -3564,8 +3571,8 @@ await fetchEmployeeSummary({
                   }}
                 >
                   Needs Attention
-                  {record.late_mark_reason
-                    ? ` · ${record.late_mark_reason}`
+                  {record.half_day_punch_warning || record.late_mark_reason
+                    ? ` · ${record.half_day_punch_warning || record.late_mark_reason}`
                     : ""}
                 </small>
               )}

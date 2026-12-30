@@ -69,3 +69,25 @@ test('database loader supports adjusted_at, rejects missing or undated adjustmen
   await assert.rejects(load(make([],[]),42,null,'2027-01-01',2027),/dated/);
   await assert.rejects(load(make([{Field:'created_at'}],[{adjustment_year:null,extra_days:7}]),42,null,'2027-01-01',2027),/adjustment year/);
 });
+
+test('Dec 31 next-year view shows capped carry plus January and only next-year usage',()=>{
+  const rows=[row('2026-12-01',1),row('2027-01-01',1,'pending'),row('2027-01-02',2,'approved')];
+  const preview=ledger(rows,7,'2026-12-31',2027);
+  assert.deepEqual([preview.carry_in,preview.earned,preview.used,preview.pending,preview.available],[9,10.5,2,1,7.5]);
+  assert.deepEqual(preview,ledger(rows,7,'2027-01-01',2027));
+  assert.equal(ledger(rows,7,'2026-12-31',2027,row('2027-01-03',8)).allowed,false);
+});
+test('next month credit opens once on every last date across ordinary and leap years',()=>{
+  for(const y of [2027,2028,2029,2100]){
+    for(let m=1;m<=12;m++){
+      const last=new Date(Date.UTC(y,m,0)).getUTCDate();
+      const fmt=(d)=>[y,String(m).padStart(2,'0'),String(d).padStart(2,'0')].join('-');
+      const next=new Date(Date.UTC(y,m,1)).toISOString().slice(0,10);
+      const nextYear=m===12?y+1:y;
+      const before=accrued(nextYear,fmt(last-1));
+      const on=accrued(nextYear,fmt(last));
+      assert.equal(on-before,1.5);
+      assert.equal(accrued(nextYear,next),on);
+    }
+  }
+});

@@ -74,13 +74,13 @@ function ledger(rows,extra,today,requestedYear, candidate=null){
     return result;
   }
   const base=simulate();
-  const viewYear=Math.min(cy,target), v=base.get(viewYear);
+  const viewYear=target===cy+1 && advanceNextYear ? target : Math.min(cy,target), v=base.get(viewYear);
   let used=v.used,pending=v.pending,futureUsed=0,futurePending=0;
-  if(target>=cy)for(const [y,u] of map)if(y>cy){futureUsed+=u.used;futurePending+=u.pending;}
+  if(target>=cy)for(const [y,u] of map)if(y>viewYear){futureUsed+=u.used;futurePending+=u.pending;}
   used+=futureUsed;pending+=futurePending;
   const fits=add=>{const sim=simulate(add,Math.max(horizon,...add.map(x=>x.year)));return [...sim].filter(([y])=>y>=cy).every(([,x])=>x.debt<1e-8);};
   // January credit is earned in January's entitlement bucket, never part of the nine-day carry cap.
-  const advance=target>=cy?advanceNextYear:0;
+  const advance=target>=cy && viewYear===cy?advanceNextYear:0;
   let available=0;
   if(target<cy)available=Math.max(0,v.opening-v.used-v.pending);
   else if(fits([])){

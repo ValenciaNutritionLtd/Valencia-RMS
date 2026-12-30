@@ -13,7 +13,7 @@ import LeaveInstructionsModal from "../../components/employee/LeaveInstructionsM
 import { leaveScheduleMessage } from "../../utils/leaveSchedule";
 import api from "../../api/axios";
 import { useCurrentHolidayDate } from "../../utils/useCurrentHolidayYear";
-import { festivalApplicationYears, festivalAvailableForYear, eligibleFestivalDates, nextHolidayDate } from "../../utils/festivalApplication";
+import { festivalApplicationYears, festivalAvailableForYear, eligibleFestivalDates, nextHolidayDate, leaveBalanceYears, leaveBalanceYearForDate } from "../../utils/festivalApplication";
 
 const EMPTY_FORM = {
   subject: "",
@@ -24,48 +24,7 @@ const EMPTY_FORM = {
   reason: "",
 };
 
-const DEFAULT_BALANCES = {
-  sick: {
-    label: "Sick Leave",
-    total: 2,
-    earned: 2,
-    used: 0,
-    pending: 0,
-    available: 2,
-    remaining: 2,
-  },
 
-  casual: {
-    label: "Casual Leave",
-    total: 2,
-    earned: 2,
-    used: 0,
-    pending: 0,
-    available: 2,
-    remaining: 2,
-  },
-
-  mandatory: {
-    label: "Privileged Leave",
-    monthly_credit: 1.5,
-    carry_forward: true,
-    earned: 0,
-    used: 0,
-    pending: 0,
-    available: 0,
-    remaining: 0,
-  },
-
-  festival: {
-    label: "Festival Leave",
-    total: 2,
-    earned: 2,
-    used: 0,
-    pending: 0,
-    available: 2,
-    remaining: 2,
-  },
-};
 
 const LEAVE_CARDS = [
   {
@@ -774,9 +733,6 @@ const canRequestRevert =
 
 const EmployeeLeaveApplications =
   () => {
-    const [balances, setBalances] =
-      useState(DEFAULT_BALANCES);
-
     const [
       applications,
       setApplications,
@@ -788,6 +744,8 @@ const EmployeeLeaveApplications =
       useState([]);
 
     const [festivalBalancesByYear, setFestivalBalancesByYear] = useState({});
+    const [annualBalancesByYear, setAnnualBalancesByYear] = useState({});
+    const [requestedBalanceYear, setRequestedBalanceYear] = useState(null);
     const [requestedFestivalYear, setRequestedFestivalYear] = useState(null);
 
     const [
@@ -844,6 +802,11 @@ const [revertReason, setRevertReason] =
 
     const currentHolidayDate = useCurrentHolidayDate();
     const currentHolidayYear = Number(currentHolidayDate.slice(0, 4));
+    const balanceYears = leaveBalanceYears(currentHolidayDate);
+    const displayBalanceYear = balanceYears.includes(requestedBalanceYear) ? requestedBalanceYear : balanceYears.at(-1);
+    const displayBalances = annualBalancesByYear[currentHolidayDate + ":" + displayBalanceYear];
+    const applicationBalanceYear = leaveBalanceYearForDate(form.start_date, displayBalanceYear, currentHolidayYear);
+    const applicationBalances = annualBalancesByYear[currentHolidayDate + ":" + applicationBalanceYear];
     const [requestedCalendarYear, setRequestedCalendarYear] = useState(null);
     const festivalYears = festivalApplicationYears(holidays, currentHolidayYear, currentHolidayDate);
     const defaultFestivalYear = festivalYears.at(-1);
@@ -1012,7 +975,7 @@ return workingDays;
 
     const selectedAvailable = selectedLeaveType === "festival"
       ? festivalAvailable
-      : selectedLeaveType ? Number(balances[selectedLeaveType]?.available ?? balances[selectedLeaveType]?.remaining ?? 0) : 0;
+      : selectedLeaveType ? Number(applicationBalances?.[selectedLeaveType]?.available ?? applicationBalances?.[selectedLeaveType]?.remaining ?? 0) : 0;
 
         const isSelectedUnpaidSick =
   selectedLeaveType ===
@@ -1093,38 +1056,21 @@ const isSelectedUnpaid =
             );
 
           setFestivalBalancesByYear(previous => ({ ...previous, [currentHolidayYear]: response.data?.balances?.festival || null }));
+          setAnnualBalancesByYear(previous => ({ ...previous, [currentHolidayDate + ":" + currentHolidayYear]: response.data?.balances || null }));
           let nextYearData = {};
           try {
             const nextYearResponse = await api.get("/employee-leaves/summary", {
               params: { year: currentHolidayYear + 1 },
             });
             nextYearData = nextYearResponse.data || {};
+            setAnnualBalancesByYear(previous => ({ ...previous, [currentHolidayDate + ":" + (currentHolidayYear + 1)]: nextYearData.balances || null }));
             setFestivalBalancesByYear(previous => ({ ...previous,
               [currentHolidayYear + 1]: nextYearData.balances?.festival || null,
             }));
           } catch (futureError) {
             console.error("Next-year leave summary unavailable:", futureError);
             setFestivalBalancesByYear(previous => ({ ...previous, [currentHolidayYear + 1]: null }));
-          }
-
-          if (
-            response.data?.balances
-          ) {
-            setBalances(
-              (previous) => ({
-                ...previous,
-                ...response.data
-                  .balances,
-
-                festival: {
-                  ...previous.festival,
-
-                  ...(response.data
-                    .balances
-                    .festival || {}),
-                },
-              })
-            );
+            setAnnualBalancesByYear(previous => ({ ...previous, [currentHolidayDate + ":" + (currentHolidayYear + 1)]: null }));
           }
 
           setLeaveScheduleRows(Array.isArray(response.data?.leave_schedule) ? response.data.leave_schedule : null);
@@ -1206,8 +1152,12 @@ const isSelectedUnpaid =
     leaveType
   );
 
+  const advanceDate = displayBalanceYear > currentHolidayYear && leaveType !== "festival"
+    ? displayBalanceYear + "-01-01" : "";
   setForm({
     ...EMPTY_FORM,
+    start_date: advanceDate,
+    end_date: advanceDate,
     duration_type: "full_day",
   });
 
@@ -1483,10 +1433,18 @@ if (
       ========================================
       */
 
+      if (selectedLeaveType === "unpaid" && (!applicationBalances ||
+          (Number(applicationBalances.casual?.available ?? 0) > 0.5 &&
+           Number(applicationBalances.mandatory?.available ?? 0) > 0.5))) {
+        setError("Unpaid Leave is available only when Casual or Privileged Leave is 0.5 day or less.");
+        return;
+      }
       if (!isUnpaid) {
-        const currentAvailable = selectedLeaveType === "festival"
-          ? selectedAvailable
-          : Number(balances[selectedLeaveType]?.available ?? balances[selectedLeaveType]?.remaining ?? 0);
+        if (selectedLeaveType !== "festival" && !applicationBalances) {
+          setError("Leave balance unavailable for the selected year. Please refresh and try again.");
+          return;
+        }
+        const currentAvailable = selectedAvailable;
 
         if (
           calculateDays >
@@ -1682,6 +1640,7 @@ const unpaidSickSummary =
   useMemo(() => {
     return applications.reduce(
       (summary, application) => {
+        if (!String(application.start_date || "").startsWith(displayBalanceYear + "-")) return summary;
         const isUnpaidSick =
           application.leave_type ===
             "unpaid" &&
@@ -1719,25 +1678,24 @@ const unpaidSickSummary =
         approved: 0,
       }
     );
-  }, [applications]);
+  }, [applications, displayBalanceYear]);
 
 const casualAvailable = Number(
 
     
-      balances.casual?.available ??
-      balances.casual?.remaining ??
+      displayBalances?.casual?.available ??
+      displayBalances?.casual?.remaining ??
       0
     );
 
     const privilegedAvailable = Number(
-      balances.mandatory?.available ??
-      balances.mandatory?.remaining ??
+      displayBalances?.mandatory?.available ??
+      displayBalances?.mandatory?.remaining ??
       0
     );
 
-    const canApplyUnpaidLeave =
-      casualAvailable <= 0.5 ||
-      privilegedAvailable <= 0.5;
+    const canApplyUnpaidLeave = Boolean(displayBalances) &&
+      (casualAvailable <= 0.5 || privilegedAvailable <= 0.5);
 
     return (
       <div style={styles.page}>
@@ -1873,6 +1831,16 @@ const casualAvailable = Number(
           </div>
         )}
 
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
+          <strong>Leave balances</strong>
+          {balanceYears.length > 1 ? (
+            <select aria-label="Leave balance year" style={{ ...styles.input, width: "auto" }} value={displayBalanceYear}
+              onChange={event => setRequestedBalanceYear(Number(event.target.value))}>
+              {balanceYears.map(year => <option key={year} value={year}>{year}{year > currentHolidayYear ? " — Advance" : ""}</option>)}
+            </select>
+          ) : <span>{displayBalanceYear}</span>}
+        </div>
+        {!displayBalances ? <p>{loading ? "Loading leave balances..." : "Leave balances unavailable. Please refresh."}</p> : (
         <div style={styles.leaveGrid}>
   {LEAVE_CARDS.map(
     (leave) => (
@@ -1880,14 +1848,12 @@ const casualAvailable = Number(
         key={leave.key}
         leave={leave}
         balance={
-          balances[
-            leave.key
-          ] || {}
+          displayBalances[leave.key] || {}
         }
         onApply={
           openApplyModal
         }
-        nextYearFestivalAvailable={festivalYears.includes(currentHolidayYear + 1) ? festivalAvailableForYear(festivalBalancesByYear, currentHolidayYear + 1) : 0}
+        nextYearFestivalAvailable={displayBalanceYear === currentHolidayYear && festivalYears.includes(currentHolidayYear + 1) ? festivalAvailableForYear(festivalBalancesByYear, currentHolidayYear + 1) : 0}
         festivalCurrentYear={currentHolidayYear}
         unpaidSickPendingDays={
           leave.key === "sick"
@@ -1903,6 +1869,7 @@ const casualAvailable = Number(
     )
   )}
 </div>
+        )}
 
         <div
           style={
@@ -2396,7 +2363,7 @@ const casualAvailable = Number(
   </>
 ) : (
                   <>
-                    {selectedLeaveType === "festival" ? `${festivalYear} available:` : "Currently available:"}{" "}
+                    {selectedLeaveType === "festival" ? `${festivalYear} available:` : `${applicationBalanceYear} available:`}{" "}
                     <strong>
                       {formatDays(
                         selectedAvailable

@@ -39,3 +39,16 @@ export function eligibleFestivalDates(holidays, year, minimumDate, blockedDates,
       new Date(`${date}T00:00:00Z`).getUTCDay() !== 0;
   }).sort((a, b) => a.date.localeCompare(b.date));
 }
+
+// Annual balances open for advance use on December 31, independently of calendar data.
+export function leaveBalanceYears(today) {
+  const year = Number(today.slice(0, 4));
+  return today.endsWith("-12-31") ? [year, year + 1] : [year];
+}
+
+export function leaveBalanceYearForDate(startDate, displayYear, currentYear) {
+  if (!startDate) return displayYear;
+  const year = Number(String(startDate).slice(0, 4));
+  // Current and next-year summaries are fetched by both leave pages.
+  return year === currentYear + 1 ? year : currentYear;
+}

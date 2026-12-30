@@ -192,6 +192,7 @@ test("HR direct leave recording rejects newly recorded half-day PL", async()=>{
     "./employeeleavecontroller":{},
     "../utils/hrattendanceaccess":{isAuthorizedHR:()=>true},
     "../utils/hrrequestlists":require("../src/utils/hrrequestlists"),
+    "../utils/halfdaypunch":require("../src/utils/halfdaypunch"),
     crypto:require("node:crypto"),
   };
   const module={exports:{}};

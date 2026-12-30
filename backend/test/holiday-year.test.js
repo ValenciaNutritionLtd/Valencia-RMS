@@ -203,3 +203,14 @@ test('frontend calendar release uses IST and selects January 1 from December 31'
   assert.equal(isHolidayYearOpen(2026,'2027-01-01'),false);
   assert.deepEqual(festivalApplicationYears(HOLIDAYS_2027,2027,'2027-01-01'),[2027]);
 });
+
+test('all annual balance views open at midnight IST on December 31 independently of holidays',async()=>{
+  const {getIndiaHolidayDate,leaveBalanceYears,leaveBalanceYearForDate}=await import('../../frontend/src/utils/festivalApplication.js');
+  assert.deepEqual(leaveBalanceYears(getIndiaHolidayDate(new Date('2026-12-30T18:29:59Z'))),[2026]);
+  assert.deepEqual(leaveBalanceYears(getIndiaHolidayDate(new Date('2026-12-30T18:30:00Z'))),[2026,2027]);
+  assert.deepEqual(leaveBalanceYears(getIndiaHolidayDate(new Date('2026-12-31T18:30:00Z'))),[2027]);
+  assert.deepEqual(leaveBalanceYears('2027-12-31'),[2027,2028]);
+  assert.equal(leaveBalanceYearForDate('',2027,2026),2027);
+  assert.equal(leaveBalanceYearForDate('2026-12-31',2027,2026),2026);
+  assert.equal(leaveBalanceYearForDate('2027-01-01',2026,2026),2027);
+});

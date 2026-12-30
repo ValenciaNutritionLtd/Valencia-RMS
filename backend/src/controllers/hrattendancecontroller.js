@@ -2,6 +2,7 @@ const db = require("../config/db");
 const { leaveAudienceScope, restrictLeaveInbox } = require("../utils/leaveaudience");
 const privilegedLedger = require("../utils/privilegedledger");
 const leaveSchedule = require("../utils/leaveschedule");
+const { halfDayPunchWarning } = require("../utils/halfdaypunch");
 const { parse } = require("csv-parse/sync");
 const XLSX = require("xlsx");
 const {
@@ -736,6 +737,7 @@ const buildHrAttendanceData = async (
 
   const biometricLastDate =
     rangeRows[0]?.last_date || null;
+  const indiaToday = getIndiaTodayForHrLeave();
 
   const [firstAttendanceRows] = await db.query(
     `
@@ -1259,6 +1261,7 @@ const buildHrAttendanceData = async (
       let leaveType = null;
       let leaveDuration = null;
       let leaveSession = null;
+      let halfDayWarning = null;
 
       let fieldVisitType = null;
       let fieldVisitLocation = null;
@@ -1327,6 +1330,12 @@ const buildHrAttendanceData = async (
             : leaveType;
 
         source = "rms_leave";
+
+        halfDayWarning = halfDayPunchWarning({
+          leave, checkIn, checkOut, date: currentDate, today: indiaToday,
+          biometricLastDate, isNonWorkingDay: sunday || Boolean(holidayName),
+        });
+        if (halfDayWarning) needsAttention = true;
 
         detail =
           leave.reason ||
@@ -1815,6 +1824,8 @@ const buildHrAttendanceData = async (
 
         leave_session:
           leaveSession,
+
+        half_day_punch_warning: halfDayWarning,
 
         leave_reason:
           leave?.reason ||
