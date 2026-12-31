@@ -2212,7 +2212,7 @@ const casualAvailable = Number(
                                   ).slice(
                                     1
                                   )
-                                  : new Date(`${date}T00:00:00`).getDay() === 0 ? "Weekly Off" : "Available"}
+                                  : new Date(`${date}T00:00:00`).getDay() === 0 ? "Weekly Off" : festivalBalancesByYear[calendarYear] && Number(festivalBalancesByYear[calendarYear].total) === 0 ? "Not entitled" : "Available"}
                               </small>
                             </div>
                           );

@@ -9,7 +9,7 @@ const { sendMail } = require("../utils/emailservice");
 const {
   POLICY_START_DATE,
   MONTHLY_PRIVILEGED_CREDIT,
-  getAnnualEntitlements,
+  getEmployeeAnnualEntitlements,
   buildLeaveBalances,
 } = require("../utils/leavepolicy");
 
@@ -678,6 +678,7 @@ revert_reviewer.email
           ]
         );
 
+      const entitlements = await getEmployeeAnnualEntitlements(db, employeeId, year);
       const leave_schedule = await leaveSchedule.loadLeaveSchedule(db, employeeId);
       return res.json({
         success: true,
@@ -690,14 +691,10 @@ revert_reviewer.email
             POLICY_START_DATE,
 
           sick_entitlement:
-            getAnnualEntitlements(
-              year
-            ).sick,
+            entitlements.sick,
 
           casual_entitlement:
-            getAnnualEntitlements(
-              year
-            ).casual,
+            entitlements.casual,
 
           privileged_monthly_credit:
             MONTHLY_PRIVILEGED_CREDIT,
@@ -706,9 +703,7 @@ revert_reviewer.email
             true,
 
           holiday_entitlement:
-            getAnnualEntitlements(
-              year
-            ).festival,
+            entitlements.festival,
         },
 
         balances,
@@ -3029,7 +3024,7 @@ const getEmployeeHolidayCalendar = async (req, res) => {
       : holiday.date.startsWith(`${year}-`));
     return res.json({
       success: true, year,
-      max_optional: getAnnualEntitlements(year).festival,
+      max_optional: (await getEmployeeAnnualEntitlements(db, employeeId, year)).festival,
       selected_count: selectedCount,
       holidays: source.map(holiday => ({ ...holiday, selected: selectedDates.has(holiday.date) })),
     });
@@ -3059,10 +3054,10 @@ const toggleEmployeeOptionalHoliday = async (req, res) => {
     if (!isHolidayYearOpen(holidayYear, getIndiaToday())) {
       return res.status(400).json({ success: false, message: "Next year's holiday calendar opens on December 31." });
     }
-    const maxOptional = getAnnualEntitlements(holidayYear).festival;
     // Serialize count and insert for the same employee, including retries.
     connection = await db.getConnection();
     lockKey = await privilegedLedger.lock(connection, employeeId);
+    const maxOptional = (await getEmployeeAnnualEntitlements(connection, employeeId, holidayYear)).festival;
     const [existingRows] = await connection.query(
       "SELECT selection_id FROM employee_optional_holidays WHERE employee_id = ? AND holiday_date = ? LIMIT 1",
       [employeeId, holidayDate]

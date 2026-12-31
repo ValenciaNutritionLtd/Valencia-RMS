@@ -20,7 +20,7 @@ test('reversal request remains reserved; approved reversal restores; rejected ap
 test('split cross-year applications by working days excluding Sundays',()=>{assert.deepEqual(allocation(row('2026-12-31',3,'approved','2027-01-02')),[{year:2026,days:1},{year:2027,days:2}]);assert.throws(()=>allocation(row('2026-12-31',4,'approved','2027-01-02')),/reconciliation/);});
 test('future carry cap protects reservations even if current balance is larger',()=>{assert.equal(ledger([],0,'2027-12-31',2028).available,10.5);assert.equal(ledger([],0,'2027-12-31',2028,row('2028-01-01',10)).allowed,true);assert.equal(ledger([],0,'2027-12-31',2028,row('2028-01-01',11)).allowed,false);});
 test('existing historical deficit is carried, not wiped',()=>{const x=ledger([row('2026-12-01',8)],0,'2027-01-01',2027);assert.equal(x.available,0);assert.equal(x.overcommitted,0.5);});
-test('database loader excludes only specified request and reads dated grants once',async()=>{let calls=[];let db={query:async(sql,args)=>{calls.push({sql,args});return calls.length===1?[[row('2027-01-23',1)]]:calls.length===2?[[{Field:'created_at'}]]:[[{adjustment_year:2026,extra_days:3.5}]];}};const x=await load(db,42,9,today,2027);assert.equal(x.available,7);assert.deepEqual(calls[0].args,[42,'2026-09-01',9]);assert.match(calls[0].sql,/leave_id<>\?/);assert.match(calls[2].sql,/UNIX_TIMESTAMP\(created_at\) \+ 19800/);assert.equal(calls.length,3);});
+test('database loader excludes only specified request and reads dated grants once',async()=>{let calls=[];let db={query:async(sql,args)=>{calls.push({sql,args});return calls.length===1?[[row('2027-01-23',1)]]:calls.length===2?[[{Field:'created_at'}]]:calls.length===3?[[{adjustment_year:2026,extra_days:3.5}]]:[[]];}};const x=await load(db,42,9,today,2027);assert.equal(x.available,7);assert.deepEqual(calls[0].args,[42,'2026-09-01',9]);assert.match(calls[0].sql,/leave_id<>\?/);assert.match(calls[2].sql,/UNIX_TIMESTAMP\(created_at\) \+ 19800/);assert.equal(calls.length,4);});
 
 test('November 30 dashboard and December 1 application use advance credit once',()=>{
   const rows=[row('2026-11-20',2)];
@@ -63,7 +63,7 @@ test('negative adjustments still reduce entitlement without expiring debt',()=>{
   assert.equal(x.carry_in,9);assert.equal(x.available,8.5);
 });
 test('database loader supports adjusted_at, rejects missing or undated adjustment history',async()=>{
-  const make=(columns,grants)=>({query:async sql=>sql.includes('leave_applications')?[[]]:sql.startsWith('SHOW')?[columns]:[grants]});
+  const make=(columns,grants)=>({query:async sql=>sql.includes('leave_applications')||sql.includes('employee_leave_year_exceptions')?[[]]:sql.startsWith('SHOW')?[columns]:[grants]});
   const x=await load(make([{Field:'adjusted_at'}],[{adjustment_year:2026,extra_days:7}]),42,null,'2027-01-01',2027);
   assert.equal(x.available,10.5);
   await assert.rejects(load(make([],[]),42,null,'2027-01-01',2027),/dated/);
@@ -90,4 +90,29 @@ test('next month credit opens once on every last date across ordinary and leap y
       assert.equal(accrued(nextYear,next),on);
     }
   }
+});
+
+test('one-time PL carry reset preserves 2026 history and fresh 2027 credit before and after midnight',()=>{
+  const override={pl_carry_reset_year:2027};
+  const rows=[row('2026-12-10',2)];
+  for (const date of ['2026-12-31','2027-01-01']) {
+    const x=ledger(rows,3,date,2027,null,override);
+    assert.deepEqual([x.carry_in,x.earned,x.used,x.pending,x.available],[0,1.5,0,0,1.5]);
+    assert.equal(ledger(rows,3,date,2027,row('2027-01-04',2),override).allowed,false);
+    assert.equal(ledger(rows,3,date,2027,row('2027-01-04',1),override).allowed,true);
+  }
+  const historical=ledger(rows,3,'2027-01-01',2026,null,override);
+  assert.equal(historical.earned,9);
+  assert.equal(historical.used,2);
+  assert.equal(historical.available,7);
+  assert.equal(ledger(rows,3,'2028-01-01',2028,null,override).carry_in,9);
+  assert.equal(ledger(rows,3,'2027-01-01',2027).carry_in,7);
+});
+test('reset does not cancel 2027 reservations or wipe a historical deficit',()=>{
+  const settings={pl_carry_reset_year:2027};
+  const reserved=ledger([row('2027-01-05',1,'pending')],0,'2027-01-01',2027,null,settings);
+  assert.deepEqual([reserved.carry_in,reserved.pending,reserved.available],[0,1,0.5]);
+  const debt=ledger([row('2026-12-01',8)],0,'2027-01-01',2027,null,settings);
+  assert.equal(debt.available,0);
+  assert.equal(debt.overcommitted,0.5);
 });

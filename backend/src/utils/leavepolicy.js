@@ -1,3 +1,5 @@
+const { loadEmployeeLeaveOverride, paidLeaveDisabled } = require("./employeeleaveoverride");
+
 const POLICY_START_DATE = "2026-09-01";
 
 const MONTHLY_PRIVILEGED_CREDIT = 1.5;
@@ -94,6 +96,12 @@ const getAnnualEntitlements = (
     festival: 0,
   };
 };
+
+// Keep the company policy intact; resolve the individual exception for the requested year.
+async function getEmployeeAnnualEntitlements(db, employeeId, year, override) {
+  const settings = override ?? await loadEmployeeLeaveOverride(db, employeeId);
+  return paidLeaveDisabled(settings, year) ? { sick: 0, casual: 0, festival: 0 } : getAnnualEntitlements(year);
+}
 
 const getAnnualPeriod = (
   year
@@ -572,9 +580,8 @@ BUILD FINAL BALANCES
 // Leave policy helper, injected into leavepolicy.js immediately before buildLeaveBalances.
 // Applies a nine-day ceiling to all unused Privileged Leave at year-end,
 // including HR/Administrator grants. Fresh accrual and new-year grants are separate.
-const MAX_PRIVILEGED_CARRY = 9;
-const getPrivilegedBalanceInYear = async (db, employeeId, year, excludeLeaveId = null) => {
-  return require('./privilegedledger').load(db, employeeId, excludeLeaveId, getIndiaToday(), year);
+const getPrivilegedBalanceInYear = async (db, employeeId, year, excludeLeaveId = null, override) => {
+  return require('./privilegedledger').load(db, employeeId, excludeLeaveId, getIndiaToday(), year, null, override);
 };
 
 const buildLeaveBalances =
@@ -588,10 +595,9 @@ const buildLeaveBalances =
       options.excludeLeaveId ||
       null;
 
-    const entitlements =
-      getAnnualEntitlements(
-        year
-      );
+    const override = await loadEmployeeLeaveOverride(db, employeeId);
+    const disabled = paidLeaveDisabled(override, year);
+    const entitlements = await getEmployeeAnnualEntitlements(db, employeeId, year, override);
 
     const sickUsage =
       await getAnnualUsage(
@@ -622,7 +628,7 @@ const buildLeaveBalances =
 
     const privilegedUsage =
       await getPrivilegedBalanceInYear(
-        db, employeeId, year, excludeLeaveId
+        db, employeeId, year, excludeLeaveId, override
       );
 
     const privilegedEarned = privilegedUsage.earned;
@@ -633,21 +639,21 @@ const buildLeaveBalances =
       festivalExtra,
       privilegedExtra,
     ] = await Promise.all([
-      getCarryForwardExtraLeave(
+      disabled ? Promise.resolve(0) : getCarryForwardExtraLeave(
         db,
         employeeId,
         "sick",
         year
       ),
 
-      getCarryForwardExtraLeave(
+      disabled ? Promise.resolve(0) : getCarryForwardExtraLeave(
         db,
         employeeId,
         "casual",
         year
       ),
 
-      getCarryForwardExtraLeave(
+      disabled ? Promise.resolve(0) : getCarryForwardExtraLeave(
         db,
         employeeId,
         "festival",
@@ -795,7 +801,7 @@ const buildLeaveBalances =
 
         carry_forward:
           true,
-        carry_forward_cap: MAX_PRIVILEGED_CARRY,
+        carry_forward_cap: privilegedUsage.carry_cap,
         carry_forward_days: privilegedUsage.carry_in,
         future_approved: privilegedUsage.future_approved,
         future_pending: privilegedUsage.future_pending,
@@ -874,6 +880,7 @@ module.exports = {
   MONTHLY_PRIVILEGED_CREDIT,
   getIndiaToday,
   getAnnualEntitlements,
+  getEmployeeAnnualEntitlements,
   getAnnualPeriod,
   getPrivilegedEarned,
   buildLeaveBalances,

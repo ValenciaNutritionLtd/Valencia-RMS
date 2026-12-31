@@ -60,7 +60,7 @@ function setup({available = 7, now = "2027-01-04T08:00:00Z"} = {}) {
   const FixedDate = class extends Date {constructor(...args){if(args.length)super(...args);else super(now);}};
   const module = {exports:{}};
   const dependencies = {
-    crypto:require("node:crypto"), "../config/db":db, "../utils/leavepolicy":{...policy, async buildLeaveBalances(_db,_id,year){balanceYears.push(year);return {sick:{available},festival:{available}};}},
+    crypto:require("node:crypto"), "../config/db":db, "../utils/leavepolicy":{...policy, async buildLeaveBalances(_db,_id,year){balanceYears.push(year);return {sick:{available},casual:{available},festival:{available}};}},
     "../utils/leaveschedule":require("../src/utils/leaveschedule"), "../utils/privilegedledger":{},
     "../utils/leaveaudience":require("../src/utils/leaveaudience"), "../data/holidays":require("../src/data/holidays"),
     "../utils/emailservice":{sendMail(){throw Error("No email should be sent during a test");}},
@@ -106,6 +106,7 @@ test("backend rejects non-today, invalid session, Sunday and insufficient paid S
 test("actual leave balance calculation reserves pending and deducts approved Sick Leave by 0.5 without double counting", async () => {
   for (const status of ["pending","approved"]) {
     const db={async query(sql,args){
+      if(sql.includes("FROM employee_leave_year_exceptions")) return [[]];
       if(sql.includes("used_days") && sql.includes("pending_days")) return [[{
         used_days:args[1]==="sick" && status==="approved"?0.5:0,
         pending_days:args[1]==="sick" && status==="pending"?0.5:0,
@@ -134,4 +135,18 @@ test("backend accepts an eligible advance 2027 festival on December 31 and reser
   assert.equal(s.inserts[0].total_days,1);
   assert.equal(s.inserts[0].status,"pending");
   assert.deepEqual(s.balanceYears,[2027]);
+});
+
+test("employee apply endpoint rejects paid SL, CL and FL at zero balance before inserts", async () => {
+  for (const body of [
+    {leave_type:"sick"},
+    {leave_type:"casual",duration_type:"full_day",start_date:"2027-01-05",end_date:"2027-01-05",half_day_session:null},
+    {leave_type:"festival",duration_type:"full_day",start_date:"2027-01-15",end_date:"2027-01-15",half_day_session:null,reason:""},
+  ]) {
+    const s=setup({available:0});
+    const response=await s.apply(body);
+    assert.equal(response.status,400,JSON.stringify(response.data));
+    assert.match(response.data.message,/only have 0/);
+    assert.equal(s.inserts.length,0);
+  }
 });

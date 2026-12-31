@@ -6,12 +6,13 @@ const vm = require('node:vm');
 const policy = require('../src/utils/leavepolicy');
 const schedule = require('../src/utils/leaveschedule');
 const source = fs.readFileSync(path.join(__dirname, '../src/controllers/employeeleavecontroller.js'), 'utf8');
-function setup(initial, now = '2026-12-31T12:00:00Z') {
+function setup(initial, now = '2026-12-31T12:00:00Z', override = {}) {
   const rows = initial.map(row => ({...row}));
   const events = [];
   const db = {
     async query(sql, args) {
       events.push({sql, args: Array.from(args || [])});
+      if (sql.includes('FROM employee_leave_year_exceptions')) return [[override]];
       if (sql.includes('DATE_FORMAT(holiday_date')) return [rows];
       if (sql.startsWith('SELECT selection_id')) return [rows.filter(r => r.holiday_date === args[1])];
       if (sql.includes('COUNT(DISTINCT holiday_date)')) return [[{selected_count: rows.filter(r => r.holiday_date >= args[1] && r.holiday_date < args[2]).length}]];
@@ -71,6 +72,7 @@ test('2027 Festival Leave usage uses January-to-December 2027, not 2026', async(
   const calls=[];
   const db={query:async(sql,args)=>{
     calls.push({sql,args});
+    if(sql.includes('FROM employee_leave_year_exceptions')) return [[]];
     if(sql.includes('used_days') && sql.includes('pending_days')) return [[{used_days:0,pending_days:args[1]==='festival' && args[2]==='2027-01-01'?1:0}]];
     if(sql.startsWith('SHOW COLUMNS')) return [[{Field:'created_at'}]];
     if(sql.includes('DATE_FORMAT(start_date'))return [[]];
@@ -272,4 +274,20 @@ test('backend rejects cross-year leave before database writes', async () => {
     assert.match(r.data.message,/separate Leave applications for each calendar year/);
     assert.ok(s.events.every(e=>!e.sql || !/DELETE|UPDATE|INSERT/.test(e.sql)));
   }
+});
+
+test('disabled paid festival entitlement returns zero but keeps calendar and existing selections', async()=>{
+  const s=setup([{holiday_date:'2027-01-01',holiday_year:2027}], '2026-12-31T12:00:00Z', {paid_leave_disabled_from_year:2027});
+  const old=await s.call('getEmployeeHolidayCalendar',{}, {year:2026});
+  assert.equal(old.data.max_optional,2);
+  const next=await s.call('getEmployeeHolidayCalendar',{}, {year:2027});
+  assert.equal(next.data.max_optional,0);
+  assert.equal(next.data.holidays.length,28);
+  assert.equal(next.data.selected_count,1);
+  const blocked=await s.call('toggleEmployeeOptionalHoliday',{holiday_date:'2027-01-15'});
+  assert.equal(blocked.status,400);
+  assert.equal(s.rows.length,1);
+  const removal=await s.call('toggleEmployeeOptionalHoliday',{holiday_date:'2027-01-01'});
+  assert.equal(removal.status,200);
+  assert.equal(removal.data.selected,false);
 });

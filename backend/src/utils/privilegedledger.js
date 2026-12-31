@@ -1,4 +1,5 @@
 'use strict';
+const {loadEmployeeLeaveOverride,resetPlCarry}=require('./employeeleaveoverride');
 const CAP=9, START='2026-09-01';
 const num=v=>Number(v||0);
 const round=v=>Math.round(v*100)/100;
@@ -28,7 +29,7 @@ function accrued(y,today){
   const last=y<ey?12:effective.getUTCMonth()+1;
   return Math.max(0,last-first+1)*1.5;
 }
-function ledger(rows,extra,today,requestedYear, candidate=null){
+function ledger(rows,extra,today,requestedYear, candidate=null,override={}){
   const cy=yearOf(today), target=Number(requestedYear);
   if(!Number.isInteger(target)||target>cy+10)throw new Error('Invalid privileged leave year');
   if(target<2026)return {earned:0,used:0,pending:0,available:0,carry_in:0,carry_cap:CAP,future_approved:0,future_pending:0,overcommitted:0,allowed:false};
@@ -56,8 +57,11 @@ function ledger(rows,extra,today,requestedYear, candidate=null){
     let regular=0, grant=0, debt=0, result=new Map();
     for(let y=2026;y<=through;y++){
       // Strict combined carry ceiling, before fresh accrual or current-year grants.
-      regular=Math.min(CAP,regular);
-      grant=Math.min(Math.max(0,CAP-regular),grant);
+      // A newly enrolled employee can have a zero carry-in for one specific year.
+      // Do not erase historical usage, reservations, debt or new-year credits.
+      const carryCap=resetPlCarry(override,y)?0:CAP;
+      regular=Math.min(carryCap,regular);
+      grant=Math.min(Math.max(0,carryCap-regular),grant);
       const carry=regular+grant;
       const adjustment=adjustments.get(y)||0;
       grant+=Math.max(0,adjustment);
@@ -98,9 +102,9 @@ function ledger(rows,extra,today,requestedYear, candidate=null){
   }
   const overcommitted=Math.max(0,...[...base].filter(([y])=>y>=cy).map(([,x])=>x.debt));
   const requested=candidate?allocation(candidate):null;
-  return {earned:round(v.opening+advance),used:round(used),pending:round(pending),available:round(available),carry_in:round(v.carry),carry_cap:CAP,future_approved:round(futureUsed),future_pending:round(futurePending),overcommitted:round(overcommitted),allowed:requested?fits(requested):undefined};
+  return {earned:round(v.opening+advance),used:round(used),pending:round(pending),available:round(available),carry_in:round(v.carry),carry_cap:resetPlCarry(override,viewYear)?0:CAP,future_approved:round(futureUsed),future_pending:round(futurePending),overcommitted:round(overcommitted),allowed:requested?fits(requested):undefined};
 }
-async function load(db,employeeId,excludeLeaveId,today,year,candidate=null){
+async function load(db,employeeId,excludeLeaveId,today,year,candidate=null,override){
  const args=[employeeId,START];if(excludeLeaveId)args.push(excludeLeaveId);
  const [rows]=await db.query(`SELECT leave_id, DATE_FORMAT(start_date,'%Y-%m-%d') AS start_date, DATE_FORMAT(end_date,'%Y-%m-%d') AS end_date, total_days, status, COALESCE(revert_status,'none') AS revert_status FROM leave_applications WHERE employee_id=? AND leave_type='mandatory' AND start_date>=? AND status IN ('approved','pending') AND COALESCE(revert_status,'none')<>'approved' ${excludeLeaveId?'AND leave_id<>?':''}`,args);
  // Use the same timestamp-column discovery as HR's existing adjustment-history report.
@@ -112,7 +116,8 @@ async function load(db,employeeId,excludeLeaveId,today,year,candidate=null){
  // independent of the database session timezone.
  const adjustmentYear=`YEAR(TIMESTAMPADD(SECOND, UNIX_TIMESTAMP(${timeColumn}) + 19800, '1970-01-01 00:00:00'))`;
  const [grants]=await db.query(`SELECT ${adjustmentYear} AS adjustment_year, COALESCE(SUM(adjustment_days),0) AS extra_days FROM employee_leave_adjustments WHERE employee_id=? AND leave_type='mandatory' GROUP BY ${adjustmentYear}`,[employeeId]);
- return ledger(rows,grants.map(row=>({year:row.adjustment_year,days:num(row.extra_days)})),today,year,candidate);
+ const settings=override ?? await loadEmployeeLeaveOverride(db,employeeId);
+ return ledger(rows,grants.map(row=>({year:row.adjustment_year,days:num(row.extra_days)})),today,year,candidate,settings);
 }
 async function lock(conn,id){const key='valencia:pl:'+Number(id);if(!Number.isSafeInteger(Number(id))||Number(id)<=0)throw new Error('Invalid employee for leave lock');const [r]=await conn.query('SELECT GET_LOCK(?, 10) AS acquired',[key]);if(Number(r[0]?.acquired)!==1)throw new Error('Leave balance is busy. Please retry.');return key;}
 async function unlock(conn,key){if(!key)return;try{const [r]=await conn.query('SELECT RELEASE_LOCK(?) AS released',[key]);if(Number(r[0]?.released)!==1)throw new Error('Leave lock release failed');}catch(e){conn.destroy();throw e;}}

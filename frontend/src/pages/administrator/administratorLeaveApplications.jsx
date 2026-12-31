@@ -1075,7 +1075,7 @@ if (isUnpaid && !form.subject.trim()) {
                                   .charAt(0)
                                   .toUpperCase() +
                                 String(statusApplication.status || "pending").slice(1)
-                              : "Available"}
+                              : festivalBalancesByYear[calendarYear] && Number(festivalBalancesByYear[calendarYear].total) === 0 ? "Not entitled" : "Available"}
                           </small>
                         </div>
                       );

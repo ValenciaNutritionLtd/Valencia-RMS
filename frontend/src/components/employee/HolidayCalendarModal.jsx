@@ -96,7 +96,7 @@ const HolidayCalendarModal = ({
 
       setMaxOptional(
         Number(
-          data.max_optional || 4
+          data.max_optional ?? 4
         )
       );
 
@@ -113,7 +113,7 @@ const HolidayCalendarModal = ({
 
           max_optional:
             Number(
-              data.max_optional ||
+              data.max_optional ??
                 4
             ),
         });
@@ -447,6 +447,7 @@ const HolidayCalendarModal = ({
                   ) &&
                   !isFixed &&
                   !isSunday &&
+                  (maxOptional > 0 || selected) &&
                   (!isPast ||
                     selected);
 
