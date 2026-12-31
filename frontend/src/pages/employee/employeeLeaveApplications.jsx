@@ -11,6 +11,7 @@ import {
 
 import LeaveInstructionsModal from "../../components/employee/LeaveInstructionsModal";
 import { leaveScheduleMessage } from "../../utils/leaveSchedule";
+import { canSelectHalfDay, changeLeaveDuration, isTodayOnlyHalfDay } from "../../utils/leaveDuration";
 import api from "../../api/axios";
 import { useCurrentHolidayDate } from "../../utils/useCurrentHolidayYear";
 import { festivalApplicationYears, festivalAvailableForYear, eligibleFestivalDates, nextHolidayDate, leaveBalanceYears, leaveBalanceYearForDate } from "../../utils/festivalApplication";
@@ -825,7 +826,8 @@ const [revertReason, setRevertReason] =
         ? getTomorrowDate()
         : POLICY_START_DATE;
 
-    const selectedMinimumLeaveDate = selectedLeaveType === "festival" ? festivalMinimumDate :
+    const todayOnlyHalfDay = isTodayOnlyHalfDay(selectedLeaveType) && form.duration_type === "half_day";
+    const selectedMinimumLeaveDate = todayOnlyHalfDay ? currentHolidayDate : selectedLeaveType === "festival" ? festivalMinimumDate :
       selectedLeaveType === "sick" ||
       selectedLeaveType === "unpaid_sick" ||
       selectedLeaveType === "casual" ||
@@ -1180,25 +1182,9 @@ const isSelectedUnpaid =
     const handleDurationChange = (
       durationType
     ) => {
-      setForm((previous) => ({
-        ...previous,
-
-        duration_type:
-          durationType,
-
-        end_date:
-          durationType ===
-            "half_day"
-            ? previous.start_date
-            : previous.end_date,
-
-        half_day_session:
-          durationType ===
-            "half_day"
-            ? previous.half_day_session ||
-            "first_half"
-            : "first_half",
-      }));
+      setForm((previous) =>
+        changeLeaveDuration(previous, selectedLeaveType, durationType, currentHolidayDate)
+      );
 
       setError("");
     };
@@ -1275,7 +1261,7 @@ if (
   form.duration_type ===
     "half_day" &&
   form.start_date !==
-    getTodayDate()
+    currentHolidayDate
 ) {
   setError(
     "Half Day Sick Leave can only be applied for today."
@@ -2657,6 +2643,8 @@ const casualAvailable = Number(
       min={
         selectedMinimumLeaveDate
       }
+      max={todayOnlyHalfDay ? currentHolidayDate : undefined}
+      readOnly={todayOnlyHalfDay}
       style={
         styles.input
       }
@@ -2674,7 +2662,7 @@ const casualAvailable = Number(
     selectedLeaveType ===
       "unpaid_sick"
   ) &&
-  value !== getTodayDate();
+  value !== currentHolidayDate;
 
           const mustUseFullDay =
             selectedLeaveType === "mandatory" ||
@@ -2804,14 +2792,7 @@ const casualAvailable = Number(
         Full Day
       </button>
 
-      {(
-        !(
-  selectedLeaveType === "sick" ||
-  selectedLeaveType ===
-    "unpaid_sick"
-) ||
-form.start_date === getTodayDate()
-      ) && selectedLeaveType !== "mandatory" && (
+      {canSelectHalfDay(selectedLeaveType) && (
         <button
           type="button"
           style={
@@ -2825,7 +2806,7 @@ form.start_date === getTodayDate()
             )
           }
         >
-          Half Day
+          {isTodayOnlyHalfDay(selectedLeaveType) ? "Half Day (Today)" : "Half Day"}
         </button>
       )}
     </div>

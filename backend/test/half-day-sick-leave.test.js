@@ -1,0 +1,121 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const policy = require("../src/utils/leavepolicy");
+const { halfDayPunchWarning } = require("../src/utils/halfdaypunch");
+
+test("Sick Leave duration is selectable before dates and selects today's IST date, even on December 31", async () => {
+  const { canSelectHalfDay, changeLeaveDuration, isTodayOnlyHalfDay } =
+    await import("../../frontend/src/utils/leaveDuration.js");
+  const { leaveBalanceYearForDate, getIndiaHolidayDate } =
+    await import("../../frontend/src/utils/festivalApplication.js");
+  const today = getIndiaHolidayDate(new Date("2026-12-30T18:30:00Z"));
+  assert.equal(today, "2026-12-31");
+  for (const type of ["sick", "unpaid_sick"]) {
+    assert.equal(canSelectHalfDay(type), true);
+    assert.equal(isTodayOnlyHalfDay(type), true);
+    for (const start_date of ["", "2027-01-01", today]) {
+      const form = {duration_type:"full_day", start_date, end_date:start_date, reason:"Test"};
+      const next = changeLeaveDuration(form, type, "half_day", today);
+      assert.deepEqual(next, {...form, start_date:today, end_date:today, duration_type:"half_day", half_day_session:"first_half"});
+      assert.equal(leaveBalanceYearForDate(next.start_date, 2027, 2026), 2026);
+      assert.equal(changeLeaveDuration({...next, half_day_session:"second_half"}, type, "half_day", today).half_day_session, "second_half");
+      assert.equal(changeLeaveDuration(next, type, "full_day", today).duration_type, "full_day");
+    }
+  }
+  assert.equal(leaveBalanceYearForDate("2027-01-01", 2027, 2026), 2027);
+  for (const type of ["casual", "unpaid"]) {
+    assert.equal(canSelectHalfDay(type), true);
+    assert.equal(changeLeaveDuration({start_date:"2027-01-04"}, type, "half_day", today).end_date, "2027-01-04");
+  }
+  for (const type of ["mandatory", "festival"]) {
+    assert.equal(canSelectHalfDay(type), false);
+    const form = {duration_type:"full_day"};
+    assert.equal(changeLeaveDuration(form, type, "half_day", today), form);
+  }
+});
+
+const source = fs.readFileSync(path.join(__dirname, "../src/controllers/employeeleavecontroller.js"), "utf8");
+function setup({available = 7, now = "2027-01-04T08:00:00Z"} = {}) {
+  const inserts = [], balanceYears = [];
+  const db = {
+    async query(sql, args) {
+      if (sql.includes("SHOW COLUMNS FROM leave_applications")) return [[{Field:"duration_type"},{Field:"half_day_session"},{Field:"subject"}]];
+      if (sql.includes("FROM leave_applications")) return [[]];
+      if (sql.includes("INSERT INTO leave_applications")) {
+        const columns = sql.match(/leave_applications \(([^)]+)\)/)[1].split(", ");
+        inserts.push(Object.fromEntries(columns.map((column,i)=>[column,args[i]])));
+        return [{insertId:1}];
+      }
+      if (sql.includes("INSERT INTO leave_review_tokens")) return [{}];
+      if (sql.includes("user_mail_recipient_overrides")) return [[{status:"disabled"}]];
+      if (sql.includes("FROM users u")) return [[{user_id:42,applicant_role:"admin"}]];
+      throw Error("Unexpected query: " + sql);
+    },
+  };
+  const FixedDate = class extends Date {constructor(...args){if(args.length)super(...args);else super(now);}};
+  const module = {exports:{}};
+  const dependencies = {
+    crypto:require("node:crypto"), "../config/db":db, "../utils/leavepolicy":{...policy, async buildLeaveBalances(_db,_id,year){balanceYears.push(year);return {sick:{available}};}},
+    "../utils/leaveschedule":require("../src/utils/leaveschedule"), "../utils/privilegedledger":{},
+    "../utils/leaveaudience":require("../src/utils/leaveaudience"), "../data/holidays":require("../src/data/holidays"),
+    "../utils/emailservice":{sendMail(){throw Error("No email should be sent during a test");}},
+  };
+  vm.runInNewContext(source,{module,exports:module.exports,Date:FixedDate,Intl,console,process,Buffer,
+    require:name=>{if(Object.hasOwn(dependencies,name))return dependencies[name];throw Error(name);}});
+  async function apply(body={}) {
+    let status=200, data;
+    await module.exports.applyEmployeeLeave({user:{user_id:42},body:{leave_type:"sick",reason:"Test",duration_type:"half_day",start_date:"2027-01-04",end_date:"2027-01-04",half_day_session:"first_half",...body}},
+      {status(value){status=value;return this;},json(value){data=value;return this;}});
+    return {status,data};
+  }
+  return {apply,inserts,balanceYears};
+}
+
+test("backend saves both same-day Sick Leave sessions as pending 0.5 day in the correct year", async () => {
+  for (const half_day_session of ["first_half","second_half"]) {
+    const s = setup({available:0.5});
+    const response = await s.apply({half_day_session,end_date:"2027-01-06"});
+    assert.equal(response.status,201);
+    assert.equal(response.data.application.total_days,0.5);
+    assert.equal(s.inserts[0].total_days,0.5);
+    assert.equal(s.inserts[0].duration_type,"half_day");
+    assert.equal(s.inserts[0].half_day_session,half_day_session);
+    assert.equal(s.inserts[0].end_date,"2027-01-04");
+    assert.equal(s.inserts[0].status,"pending");
+    assert.deepEqual(s.balanceYears,[2027]);
+    assert.equal(halfDayPunchWarning({leave:s.inserts[0],date:"2027-01-04",today:"2027-01-05",biometricLastDate:"2027-01-04",checkIn:null,checkOut:null}),
+      half_day_session==="first_half"?"No punch data found – Second Half":"No punch data found – First Half");
+  }
+});
+
+test("backend rejects non-today, invalid session, Sunday and insufficient paid Sick Leave", async () => {
+  for (const body of [{start_date:"2027-01-03"},{start_date:"2027-01-05"},{half_day_session:"invalid"}]) {
+    const s=setup(); assert.equal((await s.apply(body)).status,400); assert.equal(s.inserts.length,0);
+  }
+  const sunday=setup({now:"2027-01-03T08:00:00Z"});
+  assert.equal((await sunday.apply({start_date:"2027-01-03"})).status,400);
+  const noBalance=setup({available:0.25});
+  assert.equal((await noBalance.apply()).status,400); assert.equal(noBalance.inserts.length,0);
+});
+
+test("actual leave balance calculation reserves pending and deducts approved Sick Leave by 0.5 without double counting", async () => {
+  for (const status of ["pending","approved"]) {
+    const db={async query(sql,args){
+      if(sql.includes("used_days") && sql.includes("pending_days")) return [[{
+        used_days:args[1]==="sick" && status==="approved"?0.5:0,
+        pending_days:args[1]==="sick" && status==="pending"?0.5:0,
+      }]];
+      if(sql.startsWith("SHOW COLUMNS")) return [[{Field:"created_at"}]];
+      if(sql.includes("DATE_FORMAT(start_date") || sql.includes("extra_days") || sql.includes("YEAR(start_date)")) return [[]];
+      throw Error(sql);
+    }};
+    const balance=await policy.buildLeaveBalances(db,42,2027);
+    assert.equal(balance.sick.total,7);
+    assert.equal(balance.sick.available,6.5);
+    assert.equal(balance.sick.pending,status==="pending"?0.5:0);
+    assert.equal(balance.sick.used,status==="approved"?0.5:0);
+  }
+});
