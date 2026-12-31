@@ -7,9 +7,9 @@ const policy = require("../src/utils/leavepolicy");
 const { halfDayPunchWarning } = require("../src/utils/halfdaypunch");
 
 test("Sick Leave duration is selectable before dates and selects today's IST date, even on December 31", async () => {
-  const { canSelectHalfDay, changeLeaveDuration, isTodayOnlyHalfDay } =
+  const { canSelectHalfDay, changeLeaveDuration, isTodayOnlyHalfDay, halfDayAllowedForYear } =
     await import("../../frontend/src/utils/leaveDuration.js");
-  const { leaveBalanceYearForDate, getIndiaHolidayDate } =
+  const { getIndiaHolidayDate } =
     await import("../../frontend/src/utils/festivalApplication.js");
   const today = getIndiaHolidayDate(new Date("2026-12-30T18:30:00Z"));
   assert.equal(today, "2026-12-31");
@@ -18,14 +18,16 @@ test("Sick Leave duration is selectable before dates and selects today's IST dat
     assert.equal(isTodayOnlyHalfDay(type), true);
     for (const start_date of ["", "2027-01-01", today]) {
       const form = {duration_type:"full_day", start_date, end_date:start_date, reason:"Test"};
-      const next = changeLeaveDuration(form, type, "half_day", today);
+      const next = changeLeaveDuration(form, type, "half_day", today, 2026);
       assert.deepEqual(next, {...form, start_date:today, end_date:today, duration_type:"half_day", half_day_session:"first_half"});
-      assert.equal(leaveBalanceYearForDate(next.start_date, 2027, 2026), 2026);
+      assert.equal(halfDayAllowedForYear(type, 2026, today), true);
+      assert.equal(halfDayAllowedForYear(type, 2027, today), false);
+      assert.equal(changeLeaveDuration(form, type, "half_day", today, 2027), form);
       assert.equal(changeLeaveDuration({...next, half_day_session:"second_half"}, type, "half_day", today).half_day_session, "second_half");
       assert.equal(changeLeaveDuration(next, type, "full_day", today).duration_type, "full_day");
     }
   }
-  assert.equal(leaveBalanceYearForDate("2027-01-01", 2027, 2026), 2027);
+  assert.equal(halfDayAllowedForYear("sick", 2027, "2027-01-01"), true);
   for (const type of ["casual", "unpaid"]) {
     assert.equal(canSelectHalfDay(type), true);
     assert.equal(changeLeaveDuration({start_date:"2027-01-04"}, type, "half_day", today).end_date, "2027-01-04");
@@ -58,7 +60,7 @@ function setup({available = 7, now = "2027-01-04T08:00:00Z"} = {}) {
   const FixedDate = class extends Date {constructor(...args){if(args.length)super(...args);else super(now);}};
   const module = {exports:{}};
   const dependencies = {
-    crypto:require("node:crypto"), "../config/db":db, "../utils/leavepolicy":{...policy, async buildLeaveBalances(_db,_id,year){balanceYears.push(year);return {sick:{available}};}},
+    crypto:require("node:crypto"), "../config/db":db, "../utils/leavepolicy":{...policy, async buildLeaveBalances(_db,_id,year){balanceYears.push(year);return {sick:{available},festival:{available}};}},
     "../utils/leaveschedule":require("../src/utils/leaveschedule"), "../utils/privilegedledger":{},
     "../utils/leaveaudience":require("../src/utils/leaveaudience"), "../data/holidays":require("../src/data/holidays"),
     "../utils/emailservice":{sendMail(){throw Error("No email should be sent during a test");}},
@@ -118,4 +120,18 @@ test("actual leave balance calculation reserves pending and deducts approved Sic
     assert.equal(balance.sick.pending,status==="pending"?0.5:0);
     assert.equal(balance.sick.used,status==="approved"?0.5:0);
   }
+});
+
+test("backend accepts an eligible advance 2027 festival on December 31 and reserves one day from 2027", async () => {
+  const s = setup({available:4, now:"2026-12-31T08:00:00Z"});
+  const response = await s.apply({
+    leave_type:"festival", duration_type:"full_day", start_date:"2027-01-15",
+    end_date:"2027-01-15", half_day_session:null, reason:"",
+  });
+  assert.equal(response.status,201, JSON.stringify(response.data));
+  assert.equal(s.inserts[0].leave_type,"festival");
+  assert.equal(s.inserts[0].start_date,"2027-01-15");
+  assert.equal(s.inserts[0].total_days,1);
+  assert.equal(s.inserts[0].status,"pending");
+  assert.deepEqual(s.balanceYears,[2027]);
 });

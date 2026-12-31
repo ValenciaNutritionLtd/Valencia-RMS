@@ -52,3 +52,47 @@ export function leaveBalanceYearForDate(startDate, displayYear, currentYear) {
   // Current and next-year summaries are fetched by both leave pages.
   return year === currentYear + 1 ? year : currentYear;
 }
+
+// Each personal leave form uses exactly the year of the selected balance.
+// Festival applications use their own explicitly selected festival year.
+export function leaveApplicationDateBounds(leaveType, balanceYear, today, policyStart = "2026-09-01") {
+  if (!leaveType || leaveType === "festival") return null;
+  const sameDayAllowed = ["sick", "unpaid_sick", "casual"].includes(leaveType);
+  const policyMin = sameDayAllowed ? today : nextHolidayDate(today);
+  const min = [policyMin, policyStart, `${balanceYear}-01-01`].sort().at(-1);
+  return { min, max: `${balanceYear}-12-31` };
+}
+
+export function isWithinLeaveDateBounds(date, bounds) {
+  return !date || !bounds || (date >= bounds.min && date <= bounds.max);
+}
+
+export function leaveDateBoundsMessage(form, bounds, balanceYear) {
+  if (!bounds) return "";
+  if (bounds.min > bounds.max) {
+    return `No eligible dates remain in ${balanceYear}. Select the next year's balance.`;
+  }
+  const endDate = form.duration_type === "half_day" ? form.start_date : form.end_date;
+  if (!isWithinLeaveDateBounds(form.start_date, bounds) || !isWithinLeaveDateBounds(endDate, bounds)) {
+    return `Select eligible dates within ${balanceYear}. Submit separate leave applications for each calendar year.`;
+  }
+  return "";
+}
+
+// Request every currently open calendar explicitly. An unavailable year must
+// not silently fall back to another year or masquerade as an empty calendar.
+export async function fetchOpenHolidayCalendars(api, today) {
+  const years = leaveBalanceYears(today);
+  const results = await Promise.allSettled(years.map(async year => {
+    const response = await api.get("/employee-leaves/holidays", { params: { year } });
+    const rows = response.data?.holidays;
+    if (!Array.isArray(rows)) throw new Error("Invalid holiday calendar response");
+    const holidays = rows.filter(holiday => String(holiday.date || "").startsWith(`${year}-`));
+    if (!holidays.length) throw new Error("Holiday calendar unavailable");
+    return holidays;
+  }));
+  return {
+    holidays: results.flatMap(result => result.status === "fulfilled" ? result.value : []),
+    unavailableYears: years.filter((_, index) => results[index].status === "rejected"),
+  };
+}

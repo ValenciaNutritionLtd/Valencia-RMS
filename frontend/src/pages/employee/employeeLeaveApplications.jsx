@@ -11,10 +11,10 @@ import {
 
 import LeaveInstructionsModal from "../../components/employee/LeaveInstructionsModal";
 import { leaveScheduleMessage } from "../../utils/leaveSchedule";
-import { canSelectHalfDay, changeLeaveDuration, isTodayOnlyHalfDay } from "../../utils/leaveDuration";
+import { canSelectHalfDay, changeLeaveDuration, isTodayOnlyHalfDay, halfDayAllowedForYear } from "../../utils/leaveDuration";
 import api from "../../api/axios";
 import { useCurrentHolidayDate } from "../../utils/useCurrentHolidayYear";
-import { festivalApplicationYears, festivalAvailableForYear, eligibleFestivalDates, nextHolidayDate, leaveBalanceYears, leaveBalanceYearForDate } from "../../utils/festivalApplication";
+import { festivalAvailableForYear, eligibleFestivalDates, nextHolidayDate, leaveBalanceYears, leaveApplicationDateBounds, isWithinLeaveDateBounds, leaveDateBoundsMessage, fetchOpenHolidayCalendars } from "../../utils/festivalApplication";
 
 const EMPTY_FORM = {
   subject: "",
@@ -57,38 +57,6 @@ const HISTORY_FILTERS = [
   "rejected", "reverted",
 ];
 
-const getTomorrowDate = () => {
-  const date = new Date();
-
-  date.setDate(date.getDate() + 1);
-
-  const year = date.getFullYear();
-
-  const month = String(
-    date.getMonth() + 1
-  ).padStart(2, "0");
-
-  const day = String(
-    date.getDate()
-  ).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
-};
-const getTodayDate = () => {
-  const date = new Date();
-
-  const year = date.getFullYear();
-
-  const month = String(
-    date.getMonth() + 1
-  ).padStart(2, "0");
-
-  const day = String(
-    date.getDate()
-  ).padStart(2, "0");
-
-  return `${year}-${month}-${day}`;
-};
 const formatDisplayDate = (value) => {
   if (!value) return "-";
 
@@ -769,6 +737,7 @@ const EmployeeLeaveApplications =
       holidayLoading,
       setHolidayLoading,
     ] = useState(false);
+    const [unavailableHolidayYears, setUnavailableHolidayYears] = useState([]);
 
     const [
       submitting,
@@ -806,10 +775,10 @@ const [revertReason, setRevertReason] =
     const balanceYears = leaveBalanceYears(currentHolidayDate);
     const displayBalanceYear = balanceYears.includes(requestedBalanceYear) ? requestedBalanceYear : balanceYears.at(-1);
     const displayBalances = annualBalancesByYear[currentHolidayDate + ":" + displayBalanceYear];
-    const applicationBalanceYear = leaveBalanceYearForDate(form.start_date, displayBalanceYear, currentHolidayYear);
+    const applicationBalanceYear = displayBalanceYear;
     const applicationBalances = annualBalancesByYear[currentHolidayDate + ":" + applicationBalanceYear];
     const [requestedCalendarYear, setRequestedCalendarYear] = useState(null);
-    const festivalYears = festivalApplicationYears(holidays, currentHolidayYear, currentHolidayDate);
+    const festivalYears = balanceYears;
     const defaultFestivalYear = festivalYears.at(-1);
     const festivalYear = festivalYears.includes(requestedFestivalYear) ? requestedFestivalYear : defaultFestivalYear;
     const calendarYear = festivalYears.includes(requestedCalendarYear) ? requestedCalendarYear : defaultFestivalYear;
@@ -817,28 +786,14 @@ const [revertReason, setRevertReason] =
     const festivalMinimumDate = nextHolidayDate(currentHolidayDate);
     const calendarHolidays = holidays.filter(holiday => holiday.date?.startsWith(`${calendarYear}-`));
 
-    const POLICY_START_DATE =
-      "2026-09-01";
-
-    const minimumLeaveDate =
-      getTomorrowDate() >
-        POLICY_START_DATE
-        ? getTomorrowDate()
-        : POLICY_START_DATE;
-
+    const dateBounds = leaveApplicationDateBounds(selectedLeaveType, displayBalanceYear, currentHolidayDate);
     const todayOnlyHalfDay = isTodayOnlyHalfDay(selectedLeaveType) && form.duration_type === "half_day";
-    const selectedMinimumLeaveDate = todayOnlyHalfDay ? currentHolidayDate : selectedLeaveType === "festival" ? festivalMinimumDate :
-      selectedLeaveType === "sick" ||
-      selectedLeaveType === "unpaid_sick" ||
-      selectedLeaveType === "casual" ||
-      (selectedLeaveType === "mandatory" && form.duration_type === "half_day")
-        ? getTodayDate() > POLICY_START_DATE
-          ? getTodayDate()
-          : POLICY_START_DATE
-        : minimumLeaveDate;
+    const selectedMinimumLeaveDate = selectedLeaveType === "festival" ? festivalMinimumDate : dateBounds?.min;
+    const dateBoundsError = leaveDateBoundsMessage(form, dateBounds, displayBalanceYear);
 
     const calculateDays =
       useMemo(() => {
+        if (dateBoundsError) return 0;
         if (
           selectedLeaveType ===
           "festival"
@@ -922,6 +877,7 @@ return workingDays;
         form.start_date,
         form.end_date,
         form.duration_type,
+        dateBoundsError,
       ]);
 
     const filteredApplications =
@@ -1033,6 +989,7 @@ const isSelectedUnpaid =
     })();
 
     const leaveRuleMessage = (() => {
+      if (dateBoundsError) return dateBoundsError;
       if (!selectedLeaveType || !form.start_date || calculateDays <= 0) return "";
       if (selectedLeaveType === "mandatory" && calculateDays > selectedAvailable) {
         return `You only have ${formatDays(selectedAvailable)} day(s) of Privileged Leave available. Please select a shorter leave duration.`;
@@ -1100,33 +1057,16 @@ const isSelectedUnpaid =
         }
       };
 
-    const fetchHolidays =
-      async () => {
-        try {
-          setHolidayLoading(true);
-
-          const response =
-            await api.get(
-              "/employee-leaves/holidays"
-            );
-
-          setHolidays(
-            Array.isArray(
-              response.data?.holidays
-            )
-              ? response.data
-                .holidays
-              : []
-          );
-        } catch (err) {
-          console.error(
-            "Fetch holiday calendar error:",
-            err
-          );
-        } finally {
-          setHolidayLoading(false);
-        }
-      };
+    const fetchHolidays = async () => {
+      setHolidayLoading(true);
+      try {
+        const { holidays: rows, unavailableYears } = await fetchOpenHolidayCalendars(api, currentHolidayDate);
+        setHolidays(rows);
+        setUnavailableHolidayYears(unavailableYears);
+      } finally {
+        setHolidayLoading(false);
+      }
+    };
 
     const refreshAll =
       async () => {
@@ -1179,13 +1119,12 @@ const isSelectedUnpaid =
       setError("");
     };
 
-    const handleDurationChange = (
-      durationType
-    ) => {
-      setForm((previous) =>
-        changeLeaveDuration(previous, selectedLeaveType, durationType, currentHolidayDate)
-      );
-
+    const handleDurationChange = (durationType) => {
+      if (durationType === "half_day" && !halfDayAllowedForYear(selectedLeaveType, displayBalanceYear, currentHolidayDate)) {
+        setError(`Half Day Sick Leave is only for today. Select the ${currentHolidayYear} leave balance.`);
+        return;
+      }
+      setForm(previous => changeLeaveDuration(previous, selectedLeaveType, durationType, currentHolidayDate, displayBalanceYear));
       setError("");
     };
 
@@ -1278,6 +1217,11 @@ if (
             : "Please select the leave date."
         );
 
+        return;
+      }
+
+      if (dateBoundsError) {
+        setError(dateBoundsError);
         return;
       }
 
@@ -2114,7 +2058,10 @@ const casualAvailable = Number(
                 approval.
               </p>
 
-              {holidayLoading ? (
+              {unavailableHolidayYears.includes(calendarYear) && !holidayLoading && (
+              <div style={styles.emptyState}>Holiday calendar for {calendarYear} could not be loaded. Close this window and click Refresh.</div>
+            )}
+            {holidayLoading ? (
                 <div
                   style={
                     styles.emptyState
@@ -2506,7 +2453,14 @@ const casualAvailable = Number(
                           styles.festivalInfo
                         }
                       >
-                        No eligible festival holidays for {festivalYear}.{festivalYears.length > 1 && festivalYear === currentHolidayYear ? ` Choose ${currentHolidayYear + 1} for advance applications.` : ""}
+                        {unavailableHolidayYears.includes(festivalYear)
+                          ? `Holiday calendar for ${festivalYear} could not be loaded. Close this form and click Refresh.`
+                          : !festivalBalancesByYear[festivalYear]
+                            ? `Festival Leave balance for ${festivalYear} could not be loaded. Click Refresh.`
+                            : festivalAvailable < 1
+                              ? `No Festival Leave balance available for ${festivalYear}.`
+                              : `No eligible unreserved festival holidays for ${festivalYear}.`}
+                        {festivalYears.length > 1 && festivalYear === currentHolidayYear ? ` Choose ${currentHolidayYear + 1} for advance applications.` : ""}
                       </div>
                     )}
 
@@ -2643,8 +2597,9 @@ const casualAvailable = Number(
       min={
         selectedMinimumLeaveDate
       }
-      max={todayOnlyHalfDay ? currentHolidayDate : undefined}
+      max={todayOnlyHalfDay ? currentHolidayDate : dateBounds?.max}
       readOnly={todayOnlyHalfDay}
+      disabled={dateBounds?.min > dateBounds?.max}
       style={
         styles.input
       }
@@ -2654,6 +2609,10 @@ const casualAvailable = Number(
       onChange={(event) => {
         const value =
           event.target.value;
+        if (!isWithinLeaveDateBounds(value, dateBounds)) {
+          setError(`Select eligible dates within ${displayBalanceYear}. Submit separate leave applications for each calendar year.`);
+          return;
+        }
 
         setForm((previous) => {
           const sickFutureDate =
@@ -2719,11 +2678,11 @@ const casualAvailable = Number(
           selectedMinimumLeaveDate
         }
         max={
-          selectedLeaveType === "mandatory" &&
-          privilegedMaxEndDate
-            ? privilegedMaxEndDate
-            : undefined
+          selectedLeaveType === "mandatory" && privilegedMaxEndDate
+            ? [dateBounds?.max, privilegedMaxEndDate].filter(Boolean).sort()[0]
+            : dateBounds?.max
         }
+        disabled={dateBounds?.min > dateBounds?.max}
         style={
           styles.input
         }
@@ -2733,6 +2692,10 @@ const casualAvailable = Number(
         onChange={(event) => {
           const value =
             event.target.value;
+          if (!isWithinLeaveDateBounds(value, dateBounds)) {
+            setError(`Select eligible dates within ${displayBalanceYear}. Submit separate leave applications for each calendar year.`);
+            return;
+          }
 
           if (
             selectedLeaveType === "mandatory" &&

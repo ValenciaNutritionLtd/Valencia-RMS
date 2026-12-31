@@ -214,3 +214,62 @@ test('all annual balance views open at midnight IST on December 31 independently
   assert.equal(leaveBalanceYearForDate('2026-12-31',2027,2026),2026);
   assert.equal(leaveBalanceYearForDate('2027-01-01',2026,2026),2027);
 });
+
+test('all non-festival leave forms stay in the selected balance year, including December 31', async () => {
+  const { leaveApplicationDateBounds, isWithinLeaveDateBounds, leaveDateBoundsMessage } = await import('../../frontend/src/utils/festivalApplication.js');
+  const today = '2026-12-31';
+  for (const type of ['casual', 'sick', 'unpaid_sick', 'mandatory', 'unpaid']) {
+    const advance = leaveApplicationDateBounds(type, 2027, today);
+    assert.deepEqual(advance, { min: '2027-01-01', max: '2027-12-31' });
+    assert.equal(isWithinLeaveDateBounds('2026-12-31', advance), false);
+    assert.equal(isWithinLeaveDateBounds('2027-01-01', advance), true);
+    assert.equal(isWithinLeaveDateBounds('2028-01-01', advance), false);
+    const current = leaveApplicationDateBounds(type, 2026, today);
+    assert.equal(current.max, '2026-12-31');
+    assert.equal(isWithinLeaveDateBounds('2027-01-01', current), false);
+    const cross = { start_date:'2026-12-31', end_date:'2027-01-01', duration_type:'full_day' };
+    assert.notEqual(leaveDateBoundsMessage(cross, current, 2026), '');
+    assert.notEqual(leaveDateBoundsMessage(cross, advance, 2027), '');
+    assert.equal(leaveDateBoundsMessage({start_date:'2027-01-01', end_date:'2027-01-02', duration_type:'full_day'}, advance, 2027), '');
+  }
+  const currentSick = leaveApplicationDateBounds('sick', 2026, today);
+  assert.equal(isWithinLeaveDateBounds(today, currentSick), true);
+  assert.equal(leaveDateBoundsMessage({start_date:today, end_date:today, duration_type:'half_day'}, currentSick, 2026), '');
+  const currentPL = leaveApplicationDateBounds('mandatory', 2026, today);
+  assert.match(leaveDateBoundsMessage({}, currentPL, 2026), /No eligible dates/);
+  assert.equal(leaveApplicationDateBounds('festival', 2027, today), null);
+  const after = leaveApplicationDateBounds('casual', 2027, '2027-01-01');
+  assert.equal(isWithinLeaveDateBounds('2026-12-31', after), false);
+  assert.equal(isWithinLeaveDateBounds('2027-01-01', after), true);
+});
+
+test('holiday calendars are requested explicitly for each open year and a failed year does not hide a valid year', async () => {
+  const { fetchOpenHolidayCalendars } = await import('../../frontend/src/utils/festivalApplication.js');
+  const calls=[];
+  const api={get:async (url,{params})=>{
+    calls.push([url,params.year]);
+    if(params.year===2026) throw Error('2026 unavailable');
+    return {data:{holidays:[{date:'2027-01-15',name:'Makar Sankranti',type:'optional'}, {date:'2026-12-25',type:'optional'}]}};
+  }};
+  const advance=await fetchOpenHolidayCalendars(api,'2026-12-31');
+  assert.deepEqual(calls.map(row=>row[1]),[2026,2027]);
+  assert.deepEqual(advance.unavailableYears,[2026]);
+  assert.deepEqual(advance.holidays.map(row=>row.date),['2027-01-15']);
+  calls.length=0;
+  const after=await fetchOpenHolidayCalendars(api,'2027-01-01');
+  assert.deepEqual(calls.map(row=>row[1]),[2027]);
+  assert.deepEqual(after.unavailableYears,[]);
+  assert.deepEqual(after.holidays.map(row=>row.date),['2027-01-15']);
+  const empty=await fetchOpenHolidayCalendars({get:async()=>({data:{holidays:[]}})},'2026-12-31');
+  assert.deepEqual(empty.unavailableYears,[2026,2027]);
+});
+
+test('backend rejects cross-year leave before database writes', async () => {
+  for (const type of ['sick','casual','mandatory','unpaid']) {
+    const s=setup([], '2026-12-31T08:00:00Z');
+    const r=await s.call('applyEmployeeLeave',{leave_type:type,start_date:'2026-12-31',end_date:'2027-01-01',duration_type:'full_day',reason:'Test',subject:'Test'});
+    assert.equal(r.status,400);
+    assert.match(r.data.message,/separate Leave applications for each calendar year/);
+    assert.ok(s.events.every(e=>!e.sql || !/DELETE|UPDATE|INSERT/.test(e.sql)));
+  }
+});

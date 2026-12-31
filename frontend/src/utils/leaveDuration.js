@@ -5,9 +5,14 @@ export const isTodayOnlyHalfDay = (leaveType) =>
 export const canSelectHalfDay = (leaveType) =>
   Boolean(leaveType) && leaveType !== "mandatory" && leaveType !== "festival";
 
-export function changeLeaveDuration(previous, leaveType, durationType, today) {
+export function halfDayAllowedForYear(leaveType, balanceYear, today) {
+  return canSelectHalfDay(leaveType) &&
+    (!isTodayOnlyHalfDay(leaveType) || Number(today.slice(0, 4)) === Number(balanceYear));
+}
+
+export function changeLeaveDuration(previous, leaveType, durationType, today, balanceYear = Number(today.slice(0, 4))) {
   const halfDay = durationType === "half_day";
-  if (halfDay && !canSelectHalfDay(leaveType)) return previous;
+  if (halfDay && !halfDayAllowedForYear(leaveType, balanceYear, today)) return previous;
   const startDate = halfDay && isTodayOnlyHalfDay(leaveType)
     ? today : previous.start_date;
   return {
