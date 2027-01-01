@@ -40,11 +40,21 @@ test("Sick Leave duration is selectable before dates and selects today's IST dat
 });
 
 const source = fs.readFileSync(path.join(__dirname, "../src/controllers/employeeleavecontroller.js"), "utf8");
-function setup({available = 7, now = "2027-01-04T08:00:00Z"} = {}) {
-  const inserts = [], balanceYears = [];
+function setup({available = 7, now = "2027-01-04T08:00:00Z", history = [], lockedHistory = history} = {}) {
+  const inserts = [], balanceYears = [], overlapChecks = [];
   const db = {
-    async query(sql, args) {
+    async query(sql, args, locked = false) {
       if (sql.includes("SHOW COLUMNS FROM leave_applications")) return [[{Field:"duration_type"},{Field:"half_day_session"},{Field:"subject"}]];
+      if (sql.includes("FROM leave_applications") && /AND NOT\s*\(/.test(sql)) {
+        overlapChecks.push(locked);
+        const activeFilter = /LOWER\(TRIM\(status\)\) IN \('pending', 'approved'\)/.test(sql);
+        const revertFilter = /LOWER\(TRIM\(COALESCE\(revert_status, 'none'\)\)\)/.test(sql);
+        const rows = (locked ? lockedHistory : history).filter(row =>
+          row.employee_id === args[0] && row.end_date >= args[1] && row.start_date <= args[2] &&
+          (!activeFilter || ["pending","approved"].includes(row.status.trim().toLowerCase())) &&
+          (revertFilter ? String(row.revert_status || "none").trim().toLowerCase() : row.revert_status) !== "approved");
+        return [rows];
+      }
       if (sql.includes("FROM leave_applications")) return [[]];
       if (sql.includes("INSERT INTO leave_applications")) {
         const columns = sql.match(/leave_applications \(([^)]+)\)/)[1].split(", ");
@@ -57,11 +67,12 @@ function setup({available = 7, now = "2027-01-04T08:00:00Z"} = {}) {
       throw Error("Unexpected query: " + sql);
     },
   };
+  db.getConnection = async () => ({query: (sql,args) => db.query(sql,args,true),release(){}});
   const FixedDate = class extends Date {constructor(...args){if(args.length)super(...args);else super(now);}};
   const module = {exports:{}};
   const dependencies = {
     crypto:require("node:crypto"), "../config/db":db, "../utils/leavepolicy":{...policy, async buildLeaveBalances(_db,_id,year){balanceYears.push(year);return {sick:{available},casual:{available},festival:{available}};}},
-    "../utils/leaveschedule":require("../src/utils/leaveschedule"), "../utils/privilegedledger":{},
+    "../utils/leaveschedule":require("../src/utils/leaveschedule"), "../utils/privilegedledger":{async lock(){return "test-lock";},async unlock(){},async load(){return {allowed:true};}},
     "../utils/leaveaudience":require("../src/utils/leaveaudience"), "../data/holidays":require("../src/data/holidays"),
     "../utils/emailservice":{sendMail(){throw Error("No email should be sent during a test");}},
   };
@@ -73,7 +84,7 @@ function setup({available = 7, now = "2027-01-04T08:00:00Z"} = {}) {
       {status(value){status=value;return this;},json(value){data=value;return this;}});
     return {status,data};
   }
-  return {apply,inserts,balanceYears};
+  return {apply,inserts,balanceYears,overlapChecks};
 }
 
 test("backend saves both same-day Sick Leave sessions as pending 0.5 day in the correct year", async () => {
@@ -149,4 +160,43 @@ test("employee apply endpoint rejects paid SL, CL and FL at zero balance before 
     assert.match(response.data.message,/only have 0/);
     assert.equal(s.inserts.length,0);
   }
+});
+
+test("rejected/reverted leave never blocks reapplication; active overlap still blocks, including after locking", async () => {
+  const date = "2027-01-01";
+  const base = {employee_id:42, leave_id:1, leave_type:"mandatory",start_date:date,end_date:date};
+  const body = {leave_type:"casual", duration_type:"full_day", start_date:date,end_date:date,half_day_session:null};
+  for (const record of [{status:"rejected"}, {status:"approved",revert_status:" Approved "}, {status:"reverted"}, {status:"pending",employee_id:99}]) {
+    const s = setup({now:"2027-01-01T08:00:00Z",history:[{...base,...record}]});
+    const r = await s.apply(body);
+    assert.equal(r.status,201,JSON.stringify(r.data));
+    assert.deepEqual(s.overlapChecks,[false,true]);
+    assert.equal(s.inserts.length,1);
+  }
+  for (const status of ["pending","approved"]) {
+    for (const lockedOnly of [false,true]) {
+      const row = {...base,status,revert_status:"none"};
+      const s = setup({now:"2027-01-01T08:00:00Z",history:lockedOnly?[]:[row],lockedHistory:[row]});
+      const r=await s.apply(body);
+      assert.equal(r.status,400,JSON.stringify(r.data));
+      assert.match(r.data.message,/already have a pending or approved/);
+      assert.deepEqual(s.overlapChecks,lockedOnly?[false,true]:[false]);
+      assert.equal(s.inserts.length,0);
+    }
+  }
+});
+
+test("festival reason is prefixed once for current and older clients", async () => {
+  const date = "2027-01-01";
+  const prefix = "Festival: New Year's Day";
+  for (const [reason, expected] of [["",prefix],[prefix,prefix],["Family event",prefix+" - Family event"],[prefix+" - Family event",prefix+" - Family event"]]) {
+    const s=setup({now:"2026-12-31T08:00:00Z"});
+    const r=await s.apply({leave_type:"festival",duration_type:"full_day",start_date:date,end_date:date,reason,half_day_session:null});
+    assert.equal(r.status,201,JSON.stringify(r.data));
+    assert.equal(s.inserts[0].reason,expected);
+  }
+  const {formatLeaveReason}=await import("../../frontend/src/utils/leaveReason.js");
+  assert.equal(formatLeaveReason(prefix+" - "+prefix+" - Family event"),prefix+" - Family event");
+  assert.equal(formatLeaveReason(prefix),prefix);
+  assert.equal(formatLeaveReason("Family event"),"Family event");
 });

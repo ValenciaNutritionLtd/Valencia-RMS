@@ -1,3 +1,5 @@
+import "../shared/leaveMobile.css";
+import { formatLeaveReason } from "../../utils/leaveReason";
 import { getEffectiveLeaveStatus } from "../../utils/effectiveLeaveStatus";
 import "./adminRemainingPolish.css";
 import {
@@ -704,7 +706,7 @@ useEffect(() => {
 
 if (leaveView === "personal") {
   return (
-    <div style={styles.page}>
+    <div className="rms-leave-page" style={styles.page}>
       <div style={styles.leaveViewRow}>
         <div style={styles.leaveViewSwitch}>
           <button
@@ -739,7 +741,7 @@ if (leaveView === "personal") {
 
 
 return (
-    <div style={styles.page}>
+    <div className="rms-leave-page" style={styles.page}>
       <div style={styles.leaveViewRow}>
         <div style={styles.leaveViewSwitch}>
           <button
@@ -1110,13 +1112,13 @@ return (
 
       {selectedLeave && (
         <div
-          style={styles.overlay}
+          className="rms-leave-overlay" style={styles.overlay}
           onMouseDown={
             closeDetails
           }
         >
           <div
-            className="rms-admin-leave-modal" style={styles.modal}
+            className="rms-admin-leave-modal rms-leave-dialog rms-leave-detail-dialog" style={styles.modal}
             onMouseDown={(
               event
             ) =>
@@ -1156,7 +1158,7 @@ return (
             </div>
 
             <section
-              style={styles.employeeBox}
+              className="rms-leave-person" style={styles.employeeBox}
             >
               <div
                 style={styles.avatar}
@@ -1269,7 +1271,7 @@ return (
               <span>Reason</span>
 
               <p>
-                {selectedLeave.reason ||
+                {formatLeaveReason(selectedLeave.reason) ||
                   "-"}
               </p>
             </div>
@@ -1393,9 +1395,7 @@ return (
 </h3>
 
                 <div
-                  style={
-                    styles.balanceGrid
-                  }
+                  className="rms-leave-detail-balance" style={styles.balanceGrid}
                 >
                   <div
                     style={

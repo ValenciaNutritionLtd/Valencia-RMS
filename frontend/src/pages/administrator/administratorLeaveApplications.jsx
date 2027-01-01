@@ -1,3 +1,5 @@
+import "../shared/leaveMobile.css";
+import { formatLeaveReason } from "../../utils/leaveReason";
 import { getEffectiveLeaveStatus } from "../../utils/effectiveLeaveStatus";
 import { useEffect, useMemo, useState } from "react";
 import { CalendarDays, RefreshCw, Send, X } from "lucide-react";
@@ -7,7 +9,7 @@ import { leaveScheduleMessage } from "../../utils/leaveSchedule";
 import { canSelectHalfDay, changeLeaveDuration, isTodayOnlyHalfDay, halfDayAllowedForYear } from "../../utils/leaveDuration";
 import api from "../../api/axios";
 import { useCurrentHolidayDate } from "../../utils/useCurrentHolidayYear";
-import { festivalAvailableForYear, eligibleFestivalDates, nextHolidayDate, leaveBalanceYears, leaveApplicationDateBounds, isWithinLeaveDateBounds, leaveDateBoundsMessage, fetchOpenHolidayCalendars } from "../../utils/festivalApplication";
+import { festivalAvailableForYear, eligibleFestivalDates, nextHolidayDate, leaveBalanceYears, leaveApplicationDateBounds, initialLeaveDates, endDateForLeaveStart, isWithinLeaveDateBounds, leaveDateBoundsMessage, fetchOpenHolidayCalendars } from "../../utils/festivalApplication";
 
 const EMPTY_FORM = {
   subject: "",
@@ -207,7 +209,7 @@ const HistoryTable = ({ loading, applications }) => {
                 </td>
 
                 <td style={styles.tableCell}>{formatDays(application.total_days)}</td>
-                <td style={styles.tableCell}>{application.reason || "-"}</td>
+                <td style={styles.tableCell}>{formatLeaveReason(application.reason) || "-"}</td>
 
                 <td style={styles.tableCell}>
                   <span
@@ -500,9 +502,7 @@ return workingDays;
   const openApplyModal = (leaveType) => {
     setRequestedFestivalYear(null);
     setSelectedLeaveType(leaveType);
-    const advanceDate = displayBalanceYear > currentHolidayYear && leaveType !== "festival"
-      ? displayBalanceYear + "-01-01" : "";
-    setForm({ ...EMPTY_FORM, start_date: advanceDate, end_date: advanceDate });
+    setForm({ ...EMPTY_FORM, ...initialLeaveDates(leaveType, displayBalanceYear, currentHolidayDate) });
     setError("");
     setSuccess("");
   };
@@ -643,12 +643,7 @@ if (isUnpaid && !form.subject.trim()) {
     try {
       setSubmitting(true);
 
-      const reason =
-        selectedLeaveType === "festival"
-          ? `Festival: ${selectedFestival.name}${
-              form.reason.trim() ? ` - ${form.reason.trim()}` : ""
-            }`
-          : form.reason.trim();
+      const reason = form.reason.trim();
 
       const response = await api.post("/employee-leaves/apply", {
   leave_type: selectedLeaveType,
@@ -717,7 +712,7 @@ if (isUnpaid && !form.subject.trim()) {
   };
 
   return (
-    <div style={styles.page}>
+    <div className="rms-leave-page" style={styles.page}>
       <div style={styles.topBar}>
         <div>
           <h1 style={styles.pageTitle}>Leave Applications</h1>
@@ -969,7 +964,7 @@ if (isUnpaid && !form.subject.trim()) {
                         </td>
 
                         <td style={styles.tableCell}>
-                          {leave.reason || "-"}
+                          {formatLeaveReason(leave.reason) || "-"}
                         </td>
 
                         <td style={{ ...styles.tableCell, ...styles.lastTableCell }}>
@@ -998,11 +993,11 @@ if (isUnpaid && !form.subject.trim()) {
 
       {showHolidayCalendar && (
         <div
-          style={styles.modalOverlay}
+          className="rms-leave-overlay" style={styles.modalOverlay}
           onClick={() => setShowHolidayCalendar(false)}
         >
           <div
-            style={styles.holidayCalendarModal}
+            className="rms-leave-dialog rms-leave-form-dialog" style={styles.holidayCalendarModal}
             onClick={(event) => event.stopPropagation()}
           >
             <button
@@ -1093,8 +1088,8 @@ if (isUnpaid && !form.subject.trim()) {
       />
 
       {selectedLeaveType && (
-        <div style={styles.modalOverlay} onClick={closeApplyModal}>
-          <div style={styles.modal} onClick={(event) => event.stopPropagation()}>
+        <div className="rms-leave-overlay" style={styles.modalOverlay} onClick={closeApplyModal}>
+          <div className="rms-leave-dialog rms-leave-form-dialog" style={styles.modal} onClick={(event) => event.stopPropagation()}>
             <button
               type="button"
               style={styles.closeBtn}
@@ -1313,19 +1308,13 @@ if (isUnpaid && !form.subject.trim()) {
                         const value = event.target.value;
 
                         if (!isWithinLeaveDateBounds(value, dateBounds)) {
-                          setError(`Select eligible dates within ${displayBalanceYear}. Submit separate leave applications for each calendar year.`);
+                          setError(leaveDateBoundsMessage({ start_date: value }, dateBounds, displayBalanceYear));
                           return;
                         }
                         setForm((previous) => ({
                           ...previous,
                           start_date: value,
-                          end_date:
-                            previous.duration_type === "half_day"
-                              ? value
-                              : previous.end_date &&
-                                previous.end_date < value
-                              ? ""
-                              : previous.end_date,
+                          end_date: endDateForLeaveStart(value, previous.end_date, previous.duration_type),
                         }));
                         setError("");
                       }}
@@ -1346,7 +1335,7 @@ if (isUnpaid && !form.subject.trim()) {
                         onChange={(event) => {
                           const value = event.target.value;
                           if (!isWithinLeaveDateBounds(value, dateBounds)) {
-                            setError(`Select eligible dates within ${displayBalanceYear}. Submit separate leave applications for each calendar year.`);
+                            setError(leaveDateBoundsMessage({ start_date: value }, dateBounds, displayBalanceYear));
                             return;
                           }
                           setForm((previous) => ({ ...previous, end_date: value }));

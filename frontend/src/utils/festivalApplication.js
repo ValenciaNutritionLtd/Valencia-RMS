@@ -63,6 +63,26 @@ export function leaveApplicationDateBounds(leaveType, balanceYear, today, policy
   return { min, max: `${balanceYear}-12-31` };
 }
 
+// Seed native date inputs with an eligible value instead of opening an empty
+// picker on today's date when the policy requires advance notice.
+export function initialLeaveDates(leaveType, balanceYear, today) {
+  const bounds = leaveApplicationDateBounds(leaveType, balanceYear, today);
+  let date = bounds?.min || "";
+  if (date && new Date(date + "T00:00:00Z").getUTCDay() === 0) {
+    date = nextHolidayDate(date);
+  }
+  if (!bounds || date > bounds.max) date = "";
+  return { start_date: date, end_date: date };
+}
+
+// When the start date changes, keep a valid end date or seed a one-day range.
+export function endDateForLeaveStart(startDate, endDate, duration) {
+  if (!startDate || duration === "half_day" || !endDate || endDate < startDate) {
+    return startDate;
+  }
+  return endDate;
+}
+
 export function isWithinLeaveDateBounds(date, bounds) {
   return !date || !bounds || (date >= bounds.min && date <= bounds.max);
 }
@@ -74,6 +94,10 @@ export function leaveDateBoundsMessage(form, bounds, balanceYear) {
   }
   const endDate = form.duration_type === "half_day" ? form.start_date : form.end_date;
   if (!isWithinLeaveDateBounds(form.start_date, bounds) || !isWithinLeaveDateBounds(endDate, bounds)) {
+    const dates = [form.start_date, endDate].filter(Boolean);
+    if (dates.some(date => date.startsWith(`${balanceYear}-`) && date < bounds.min)) {
+      return `Earliest eligible leave date is ${bounds.min}. Please select that date or a later date.`;
+    }
     return `Select eligible dates within ${balanceYear}. Submit separate leave applications for each calendar year.`;
   }
   return "";

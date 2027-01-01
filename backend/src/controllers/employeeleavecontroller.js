@@ -1179,19 +1179,13 @@ if (leaveType === "mandatory" && durationType === "half_day") {
           });
       }
 
-      const finalReason =
-        leaveType ===
-        "festival"
-          ? `Festival: ${
-              selectedHoliday
-                ?.name ||
-              "Holiday Leave"
-            }${
-              reason
-                ? ` - ${reason}`
-                : ""
-            }`
-          : reason;
+      // Older clients send the Festival prefix too. Keep it exactly once.
+      const festivalPrefix = `Festival: ${selectedHoliday?.name || "Holiday Leave"}`;
+      const finalReason = leaveType === "festival"
+        ? (reason === festivalPrefix || reason.startsWith(festivalPrefix + " - ")
+          ? reason
+          : festivalPrefix + (reason ? ` - ${reason}` : ""))
+        : reason;
 
       /*
       ------------------------------
@@ -1391,12 +1385,9 @@ if (isUnpaidSick) {
           WHERE
             employee_id = ?
 
-            ${hrManagedApplication ? "AND LOWER(TRIM(status)) IN ('pending', 'approved')" : ""}
+            AND LOWER(TRIM(status)) IN ('pending', 'approved')
 
-           AND COALESCE(
-  revert_status,
-  'none'
-) <> 'approved'
+           AND LOWER(TRIM(COALESCE(revert_status, 'none'))) <> 'approved'
 
             AND NOT (
               end_date < ?
@@ -1551,8 +1542,8 @@ if (isUnpaidSick) {
           const [lockedOverlap] = await connection.query(`
             SELECT leave_id FROM leave_applications
             WHERE employee_id = ?
-              ${hrManagedApplication ? "AND LOWER(TRIM(status)) IN ('pending', 'approved')" : ""}
-              AND COALESCE(revert_status, 'none') <> 'approved'
+              AND LOWER(TRIM(status)) IN ('pending', 'approved')
+              AND LOWER(TRIM(COALESCE(revert_status, 'none'))) <> 'approved'
               AND NOT (end_date < ? OR start_date > ?) LIMIT 1
           `, [employeeId, startDate, endDate]);
           if (lockedOverlap.length) return res.status(400).json({ success: false,

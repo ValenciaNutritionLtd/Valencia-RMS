@@ -291,3 +291,24 @@ test('disabled paid festival entitlement returns zero but keeps calendar and exi
   assert.equal(removal.status,200);
   assert.equal(removal.data.selected,false);
 });
+
+
+test('native date forms start on an eligible day and maintain a valid one-day range', async () => {
+  const { initialLeaveDates, endDateForLeaveStart, leaveApplicationDateBounds, leaveDateBoundsMessage } =
+    await import('../../frontend/src/utils/festivalApplication.js');
+  assert.deepEqual(initialLeaveDates('mandatory', 2027, '2027-01-01'), {start_date:'2027-01-02',end_date:'2027-01-02'});
+  assert.deepEqual(initialLeaveDates('casual', 2027, '2027-01-01'), {start_date:'2027-01-01',end_date:'2027-01-01'});
+  assert.deepEqual(initialLeaveDates('sick', 2027, '2027-01-01'), {start_date:'2027-01-01',end_date:'2027-01-01'});
+  assert.deepEqual(initialLeaveDates('unpaid', 2027, '2027-01-01'), {start_date:'2027-01-02',end_date:'2027-01-02'});
+  assert.deepEqual(initialLeaveDates('mandatory', 2027, '2027-01-02'), {start_date:'2027-01-04',end_date:'2027-01-04'});
+  assert.deepEqual(initialLeaveDates('mandatory', 2027, '2026-12-31'), {start_date:'2027-01-01',end_date:'2027-01-01'});
+  assert.deepEqual(initialLeaveDates('mandatory', 2026, '2026-12-31'), {start_date:'',end_date:''});
+  assert.deepEqual(initialLeaveDates('festival', 2027, '2027-01-01'), {start_date:'',end_date:''});
+  assert.equal(endDateForLeaveStart('2027-01-10','2027-01-02','full_day'),'2027-01-10');
+  assert.equal(endDateForLeaveStart('2027-01-10','','full_day'),'2027-01-10');
+  assert.equal(endDateForLeaveStart('2027-01-10','2027-01-12','full_day'),'2027-01-12');
+  assert.equal(endDateForLeaveStart('2027-01-10','2027-01-12','half_day'),'2027-01-10');
+  const bounds=leaveApplicationDateBounds('mandatory', 2027, '2027-01-01');
+  assert.match(leaveDateBoundsMessage({start_date:'2027-01-01'},bounds,2027),/Earliest eligible leave date is 2027-01-02/);
+  assert.match(leaveDateBoundsMessage({start_date:'2028-01-01'},bounds,2027),/separate leave applications/);
+});

@@ -1,3 +1,5 @@
+import "../shared/leaveMobile.css";
+import { formatLeaveReason } from "../../utils/leaveReason";
 import { getEffectiveLeaveStatus } from "../../utils/effectiveLeaveStatus";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -14,7 +16,7 @@ import { leaveScheduleMessage } from "../../utils/leaveSchedule";
 import { canSelectHalfDay, changeLeaveDuration, isTodayOnlyHalfDay, halfDayAllowedForYear } from "../../utils/leaveDuration";
 import api from "../../api/axios";
 import { useCurrentHolidayDate } from "../../utils/useCurrentHolidayYear";
-import { festivalAvailableForYear, eligibleFestivalDates, nextHolidayDate, leaveBalanceYears, leaveApplicationDateBounds, isWithinLeaveDateBounds, leaveDateBoundsMessage, fetchOpenHolidayCalendars } from "../../utils/festivalApplication";
+import { festivalAvailableForYear, eligibleFestivalDates, nextHolidayDate, leaveBalanceYears, leaveApplicationDateBounds, initialLeaveDates, endDateForLeaveStart, isWithinLeaveDateBounds, leaveDateBoundsMessage, fetchOpenHolidayCalendars } from "../../utils/festivalApplication";
 
 const EMPTY_FORM = {
   subject: "",
@@ -591,7 +593,7 @@ const canRequestRevert =
                       styles.tableCell
                     }
                   >
-                    {application.reason ||
+                    {formatLeaveReason(application.reason) ||
                       "-"}
                   </td>
 
@@ -1094,12 +1096,9 @@ const isSelectedUnpaid =
     leaveType
   );
 
-  const advanceDate = displayBalanceYear > currentHolidayYear && leaveType !== "festival"
-    ? displayBalanceYear + "-01-01" : "";
   setForm({
     ...EMPTY_FORM,
-    start_date: advanceDate,
-    end_date: advanceDate,
+    ...initialLeaveDates(leaveType, displayBalanceYear, currentHolidayDate),
     duration_type: "full_day",
   });
 
@@ -1399,15 +1398,7 @@ if (
       try {
         setSubmitting(true);
 
-        const reason =
-          selectedLeaveType ===
-            "festival"
-            ? `Festival: ${selectedFestival.name
-            }${form.reason.trim()
-              ? ` - ${form.reason.trim()}`
-              : ""
-            }`
-            : form.reason.trim();
+        const reason = form.reason.trim();
 
         const response =
           await api.post(
@@ -1628,7 +1619,7 @@ const casualAvailable = Number(
       (casualAvailable <= 0.5 || privilegedAvailable <= 0.5);
 
     return (
-      <div style={styles.page}>
+      <div className="rms-leave-page" style={styles.page}>
         <div
           style={styles.topBar}
         >
@@ -1881,7 +1872,7 @@ const casualAvailable = Number(
         </section>
         {revertLeave && (
   <div
-    style={styles.modalOverlay}
+    className="rms-leave-overlay" style={styles.modalOverlay}
     onClick={() => {
       if (!submitting) {
         setRevertLeave(null);
@@ -1891,7 +1882,7 @@ const casualAvailable = Number(
     }}
   >
     <div
-      style={styles.modal}
+      className="rms-leave-dialog rms-leave-form-dialog" style={styles.modal}
       onClick={(event) =>
         event.stopPropagation()
       }
@@ -1996,9 +1987,7 @@ const casualAvailable = Number(
         {showHolidayCalendar && (
           
           <div
-            style={
-              styles.modalOverlay
-            }
+            className="rms-leave-overlay" style={styles.modalOverlay}
             onClick={() =>
               setShowHolidayCalendar(
                 false
@@ -2006,9 +1995,7 @@ const casualAvailable = Number(
             }
           >
             <div
-              style={
-                styles.holidayCalendarModal
-              }
+              className="rms-leave-dialog rms-leave-form-dialog" style={styles.holidayCalendarModal}
               onClick={(event) =>
                 event.stopPropagation()
               }
@@ -2236,15 +2223,13 @@ const casualAvailable = Number(
 
         {selectedLeaveType && (
           <div
-            style={
-              styles.modalOverlay
-            }
+            className="rms-leave-overlay" style={styles.modalOverlay}
             onClick={
               closeApplyModal
             }
           >
             <div
-              style={styles.modal}
+              className="rms-leave-dialog rms-leave-form-dialog" style={styles.modal}
               onClick={(event) =>
                 event.stopPropagation()
               }
@@ -2610,7 +2595,7 @@ const casualAvailable = Number(
         const value =
           event.target.value;
         if (!isWithinLeaveDateBounds(value, dateBounds)) {
-          setError(`Select eligible dates within ${displayBalanceYear}. Submit separate leave applications for each calendar year.`);
+          setError(leaveDateBoundsMessage({ start_date: value }, dateBounds, displayBalanceYear));
           return;
         }
 
@@ -2646,13 +2631,7 @@ const casualAvailable = Number(
                 ? "first_half"
                 : previous.half_day_session,
 
-            end_date:
-              nextDuration === "half_day"
-                ? value
-                : previous.end_date &&
-                  previous.end_date < value
-                  ? ""
-                  : previous.end_date,
+            end_date: endDateForLeaveStart(value, previous.end_date, nextDuration),
           };
         });
 
@@ -2693,7 +2672,7 @@ const casualAvailable = Number(
           const value =
             event.target.value;
           if (!isWithinLeaveDateBounds(value, dateBounds)) {
-            setError(`Select eligible dates within ${displayBalanceYear}. Submit separate leave applications for each calendar year.`);
+            setError(leaveDateBoundsMessage({ start_date: value }, dateBounds, displayBalanceYear));
             return;
           }
 
