@@ -11,6 +11,7 @@ const HOLIDAYS_2027 = [
   { date: "2027-01-01", name: "New Year's Day", type: "optional" },
   { date: "2027-01-15", name: "Makar Sankranti", type: "optional" },
   { date: "2027-01-26", name: "Republic Day", type: "fixed" },
+  { date: "2027-02-19", name: "Chhatrapati Shivaji Maharaj Jayanti", type: "optional" },
   { date: "2027-03-06", name: "Maha Shivaratri", type: "optional" },
   { date: "2027-03-10", name: "Ramzan Eid", type: "optional" },
   { date: "2027-03-22", name: "Holi", type: "optional" },

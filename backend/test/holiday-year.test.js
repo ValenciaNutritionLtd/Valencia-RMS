@@ -85,13 +85,13 @@ test('2027 Festival Leave usage uses January-to-December 2027, not 2026', async(
   assert.ok(calls.some(x=>x.args?.[1]==='festival' && x.args[2]==='2027-01-01' && x.args[3]==='2027-12-31'));
 });
 
-test('2027 calendar includes exactly the approved 30 holiday names and preserves 2026', async()=>{
+test('2027 calendar includes exactly the approved 31 holiday names and preserves 2026', async()=>{
   const { HOLIDAYS_2027 } = require('../src/data/holidays');
-  const expected = [["2027-01-01","New Year's Day","optional"],["2027-01-15","Makar Sankranti","optional"],["2027-01-26","Republic Day","fixed"],["2027-03-06","Maha Shivaratri","optional"],["2027-03-10","Ramzan Eid","optional"],["2027-03-22","Holi","optional"],["2027-03-26","Good Friday","optional"],["2027-04-07","Gudi Padwa","optional"],["2027-05-01","Maharashtra Day","fixed"],["2027-05-17","Bakri Eid","optional"],["2027-06-16","Muharram","optional"],["2027-08-15","Independence Day","fixed"],["2027-08-15","Parsi New Year","optional"],["2027-08-17","Raksha Bandhan","optional"],["2027-08-25","Krishna Janmashtami","optional"],["2027-08-28","Paryushana Parvarambha","optional"],["2027-09-04","Ganesh Chaturthi","optional"],["2027-09-04","Samvatsari Parva","optional"],["2027-09-14","Anant Chaturdashi / Ganesh Visarjan","optional"],["2027-09-30","Sharad Navratri","optional"],["2027-10-02","Mahatma Gandhi Jayanti","fixed"],["2027-10-09","Dussehra / Vijayadashami","optional"],["2027-10-14","Sharad Purnima","optional"],["2027-10-18","Karva Chauth","optional"],["2027-10-27","Dhanteras","optional"],["2027-10-29","Diwali / Deepavali","optional"],["2027-10-30","Gujarati New Year","optional"],["2027-10-31","Bhai Dooj","optional"],["2027-11-04","Chhath Puja","optional"],["2027-12-25","Christmas Day","optional"]];
+  const expected = [["2027-01-01","New Year's Day","optional"],["2027-01-15","Makar Sankranti","optional"],["2027-01-26","Republic Day","fixed"],["2027-02-19","Chhatrapati Shivaji Maharaj Jayanti","optional"],["2027-03-06","Maha Shivaratri","optional"],["2027-03-10","Ramzan Eid","optional"],["2027-03-22","Holi","optional"],["2027-03-26","Good Friday","optional"],["2027-04-07","Gudi Padwa","optional"],["2027-05-01","Maharashtra Day","fixed"],["2027-05-17","Bakri Eid","optional"],["2027-06-16","Muharram","optional"],["2027-08-15","Independence Day","fixed"],["2027-08-15","Parsi New Year","optional"],["2027-08-17","Raksha Bandhan","optional"],["2027-08-25","Krishna Janmashtami","optional"],["2027-08-28","Paryushana Parvarambha","optional"],["2027-09-04","Ganesh Chaturthi","optional"],["2027-09-04","Samvatsari Parva","optional"],["2027-09-14","Anant Chaturdashi / Ganesh Visarjan","optional"],["2027-09-30","Sharad Navratri","optional"],["2027-10-02","Mahatma Gandhi Jayanti","fixed"],["2027-10-09","Dussehra / Vijayadashami","optional"],["2027-10-14","Sharad Purnima","optional"],["2027-10-18","Karva Chauth","optional"],["2027-10-27","Dhanteras","optional"],["2027-10-29","Diwali / Deepavali","optional"],["2027-10-30","Gujarati New Year","optional"],["2027-10-31","Bhai Dooj","optional"],["2027-11-04","Chhath Puja","optional"],["2027-12-25","Christmas Day","optional"]];
   assert.deepEqual(HOLIDAYS_2027.map(h=>[h.date,h.name,h.type]), expected);
   const s=setup([]);
   const next=await s.call('getEmployeeHolidayCalendar',{}, {year:2027});
-  assert.equal(next.data.holidays.length,28);
+  assert.equal(next.data.holidays.length,29);
   assert.equal(next.data.holidays.filter(h=>h.type==='fixed').length,4);
   assert.equal(next.data.holidays.find(h=>h.date==='2027-09-04').name,'Ganesh Chaturthi / Samvatsari Parva');
   assert.equal(next.data.holidays.find(h=>h.date==='2027-08-15').type,'fixed');
@@ -132,7 +132,7 @@ test('holiday calendar switches exactly at midnight on January 1 in India', asyn
   assert.equal(jan.data.year,2027);
   assert.equal(jan.data.max_optional,4);
   assert.equal(jan.data.selected_count,1);
-  assert.equal(jan.data.holidays.length,28);
+  assert.equal(jan.data.holidays.length,29);
   assert.ok(jan.data.holidays.every(h=>h.date.startsWith('2027-')));
   assert.equal(jan.data.holidays.find(h=>h.date==='2027-01-01').selected,true);
   const past=await after.call('getEmployeeHolidayCalendar',{}, {year:2026});
@@ -179,7 +179,7 @@ test('next year is hidden until midnight IST on December 31 and then all dates a
   const open=setup([], '2026-12-30T18:30:00Z');
   const advance=await open.call('getEmployeeHolidayCalendar',{}, {year:2027});
   assert.equal(advance.status,200);
-  assert.equal(advance.data.holidays.length,28);
+  assert.equal(advance.data.holidays.length,29);
   assert.equal(advance.data.max_optional,4);
   for(const date of ['2027-01-01','2027-01-15','2027-03-22','2027-04-07','2027-06-16','2027-12-25']) {
     assert.ok(advance.data.holidays.some(h=>h.date===date));
@@ -282,7 +282,7 @@ test('disabled paid festival entitlement returns zero but keeps calendar and exi
   assert.equal(old.data.max_optional,2);
   const next=await s.call('getEmployeeHolidayCalendar',{}, {year:2027});
   assert.equal(next.data.max_optional,0);
-  assert.equal(next.data.holidays.length,28);
+  assert.equal(next.data.holidays.length,29);
   assert.equal(next.data.selected_count,1);
   const blocked=await s.call('toggleEmployeeOptionalHoliday',{holiday_date:'2027-01-15'});
   assert.equal(blocked.status,400);
